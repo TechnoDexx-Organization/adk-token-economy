@@ -11,7 +11,8 @@ from harness.modules.cost import DEFAULT_PRICING, CostLimitExceeded, CostTracker
 class TestCostTrackerBasic:
     """Базовые тесты CostTracker."""
 
-    def test_initial_state_no_limit(self):
+    def test_initial_state_no_limit(self, monkeypatch):
+        monkeypatch.delenv("HARNESS_COST_LIMIT", raising=False)
         tracker = CostTracker()
         assert tracker.total_cost_rub == 0.0
         assert tracker.total_tokens == 0

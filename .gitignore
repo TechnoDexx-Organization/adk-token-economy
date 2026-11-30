@@ -61,3 +61,8 @@ Final log *.json
 window_benchmark.py
 Аудит (Cline, до понедельника).md
 Вопрос Дипсику от коллеги.md
+Нужна инструкция *.md
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml

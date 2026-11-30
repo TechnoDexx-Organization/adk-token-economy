@@ -52,3 +52,7 @@ session.db
 entropy_experiment.py
 save_summary.py
 Планы на *.md
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml

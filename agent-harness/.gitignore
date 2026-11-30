@@ -18,3 +18,7 @@ venv/
 # Артефакты экспериментов: ледник и замеры кэша — данные прогонов, не код
 cold_storage.jsonl
 cache_probe_*.jsonl
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml

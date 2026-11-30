@@ -3,24 +3,33 @@ import math
 import re
 from collections import Counter
 
+
 def calculate_entropy(s: str) -> float:
-    if not s: return 0.0
+    if not s:
+        return 0.0
     counts = Counter(s)
     length = len(s)
-    return -sum((count / length) * math.log2(count / length) for count in counts.values())
+    return -sum(
+        (count / length) * math.log2(count / length) for count in counts.values()
+    )
+
 
 class SmartSecretEditor:
     def __init__(self):
         # Уровень 1: Регулярки (Секреты)
         self.secret_patterns = [
-            re.compile(r"sk-[a-zA-Z0-9\-_]{20,}"),        # OpenAI
-            re.compile(r"eyJ[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+"), # JWT
-            re.compile(r"(?i)(?:api[_-]?key|password|token)\s*[:=]\s*['\"]?([a-zA-Z0-9_\-]{10,})['\"]?"),
+            re.compile(r"sk-[a-zA-Z0-9\-_]{20,}"),  # OpenAI
+            re.compile(r"eyJ[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+"),  # JWT
+            re.compile(
+                r"(?i)(?:api[_-]?key|password|token)\s*[:=]\s*['\"]?([a-zA-Z0-9_\-]{10,})['\"]?"
+            ),
         ]
         # Уровень 1.5: Исключения (UUID, Git Hashes - их не трогаем!)
         self.allow_patterns = [
             # Классический UUID
-            re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
+            re.compile(
+                r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            ),
         ]
 
     def is_secret(self, word: str) -> bool:
@@ -32,12 +41,12 @@ class SmartSecretEditor:
         # 2. Проверка на разрешенные штуки (UUID)
         for pattern in self.allow_patterns:
             if pattern.match(word):
-                return False # Это UUID, не трогаем!
+                return False  # Это UUID, не трогаем!
 
         # 3. Эвристика и Энтропия
-        clean_word = re.sub(r'[^\w\-]', '', word)
+        clean_word = re.sub(r"[^\w\-]", "", word)
         if len(clean_word) < 20:
-            return False # Слишком короткое
+            return False  # Слишком короткое
 
         # Определяем тип строки (алфавит)
         if re.match(r"^[0-9a-fA-F]+$", clean_word):
@@ -46,8 +55,9 @@ class SmartSecretEditor:
         elif re.match(r"^[a-zA-Z0-9\-_]+$", clean_word):
             # Это Base64 или похожий ключ
             return calculate_entropy(clean_word) > 4.2
-        
-        return False # Если там русские буквы или спецсимволы - это текст
+
+        return False  # Если там русские буквы или спецсимволы - это текст
+
 
 # Тестируем
 editor = SmartSecretEditor()

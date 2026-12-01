@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import time
+import uuid
 from datetime import UTC, datetime
 
 import requests
@@ -32,7 +33,7 @@ with contextlib.suppress(ImportError):
     load_dotenv()
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-SELECTEL_BASE = "https://api.selectel.ru/ai/v1"
+SELECTEL_BASE = "https://api.selectel.ru/aig/v1"
 
 UNIT_SENTENCE = "Это предложение повторяется много раз для создания объема. "
 SYSTEM_HEAD = (
@@ -44,24 +45,32 @@ SYSTEM_HEAD = (
 # Для теста порога ~512 токена используйте --repeat 43.
 REF_REPEAT, REF_TOKENS = 100, 1182
 
-# Соль: случайная строка в начало промпта, чтобы прошлый кэш не мешал.
+# Соль: строка в начало промпта, чтобы прошлый кэш не мешал.
 # Без соли — повторный прогон с тем же префиксом может хитнуть старый кэш,
 # и «cached=0» будет означать «не тот кэш», а не «ниже порога».
-FRESH_SALT = "Xk9mQ2vL7pR4"
+# uuid вставляет уникальные символы, так что соль никогда не повторится
+# даже между прогонами в одну секунду.
+SALT_PREFIX = "probe-salt-"
 
 
 def build_prompt(repeat: int, fresh: bool = False) -> str:
     """Собирает системный промпт заданной длины.
 
-    fresh=True — вставляет случайную соль в начало, чтобы промпт не хитнул
+    fresh=True — вставляет уникальную соль в начало, чтобы промпт не хитнул
     кэш из прошлого прогона (чистый TTL-тест).
     """
-    salt = f"{FRESH_SALT}{int(time.time())} " if fresh else ""
+    salt = f"{SALT_PREFIX}{uuid.uuid4().hex[:8]} " if fresh else ""
     return salt + SYSTEM_HEAD + UNIT_SENTENCE * repeat
 
 
 def estimate_tokens(repeat: int) -> int:
-    """Грубая оценка длины префикса по измеренной точке."""
+    """Грубая оценка длины префикса по измеренной точке.
+
+    Это ЛИНЕЙНАЯ экстраполяция от одной точки (--repeat 100 ≈ 1182 токена),
+    а не токенизатор. На длинных хвостах (--repeat > ~500) оценка уплывает,
+    потому что реальный tokenizer может добавлять токены на склейки и границы.
+    Для тестов порога (~200-1200 токенов) точна с запасом.
+    """
     return round(REF_TOKENS * repeat / REF_REPEAT)
 
 
@@ -69,16 +78,23 @@ def extract_usage(data: dict) -> dict:
     """Достаёт счётчики токенов из OpenAI-совместимого ответа."""
     usage = data.get("usage") or {}
     details = usage.get("prompt_tokens_details") or {}
+    completion_details = usage.get("completion_tokens_details") or {}
     return {
         "prompt_tokens": usage.get("prompt_tokens"),
         "completion_tokens": usage.get("completion_tokens"),
         "total_tokens": usage.get("total_tokens"),
         "cached_tokens": details.get("cached_tokens", usage.get("cached_tokens")),
+        "reasoning_tokens": completion_details.get("reasoning_tokens"),
         "raw_usage": usage,
     }
 
 
-def send_request(provider: str, prompt: str, extra_headers: dict | None = None) -> dict:
+def send_request(
+    provider: str,
+    prompt: str,
+    extra_headers: dict | None = None,
+    reasoning: str | None = None,
+) -> dict:
     """Один запрос к провайдеру. Никогда не бросает исключение — всё в результат."""
     yandex_key = os.getenv("YANDEX_API_KEY")
     folder_id = os.getenv("YANDEX_FOLDER_ID")
@@ -121,6 +137,8 @@ def send_request(provider: str, prompt: str, extra_headers: dict | None = None) 
         "max_tokens": 10,
         "temperature": 0.0,
     }
+    if reasoning:
+        payload["reasoning_effort"] = reasoning
 
     try:
         resp = requests.post(url, headers=headers, json=payload, timeout=60)
@@ -153,9 +171,10 @@ def probe_pair(
     extra_headers: dict | None,
     log_fh,
     scenario: str,
+    reasoning: str | None = None,
 ) -> tuple[dict, dict]:
     """Два идентичных запроса с паузой. Пишет обе записи в JSONL, возвращает их."""
-    first = send_request(provider, prompt, extra_headers)
+    first = send_request(provider, prompt, extra_headers, reasoning)
     log_fh.write(
         json.dumps(
             {
@@ -173,7 +192,7 @@ def probe_pair(
 
     time.sleep(pause)
 
-    second = send_request(provider, prompt, extra_headers)
+    second = send_request(provider, prompt, extra_headers, reasoning)
     log_fh.write(
         json.dumps(
             {
@@ -197,7 +216,13 @@ def fmt(record: dict) -> str:
         return (
             f"{record.get('status')} ({record.get('http_status', '-')}) {detail[:60]}"
         )
-    return f"prompt={record.get('prompt_tokens')}, cached={record.get('cached_tokens')}"
+    extra = ""
+    if record.get("reasoning_tokens"):
+        extra = f", reasoning={record['reasoning_tokens']}"
+    return (
+        f"prompt={record.get('prompt_tokens')}, "
+        f"cached={record.get('cached_tokens')}{extra}"
+    )
 
 
 def cached_of(record: dict) -> int:
@@ -213,10 +238,11 @@ def run_scenario(
     pause: float,
     extra_headers: dict | None,
     log_fh,
+    reasoning: str | None = None,
 ) -> tuple[dict, dict]:
     """Прогон одного сценария: заголовок, пара запросов, печать результатов."""
     print(label)
-    pair = probe_pair(provider, prompt, pause, extra_headers, log_fh, key)
+    pair = probe_pair(provider, prompt, pause, extra_headers, log_fh, key, reasoning)
     print(f"   1-й: {fmt(pair[0])}")
     print(f"   2-й: {fmt(pair[1])}\n")
     return pair
@@ -243,6 +269,13 @@ def main() -> None:  # sourcery skip: low-code-quality
         action="store_true",
         help="добавить случайную соль в начало промпта (чистый TTL-тест)",
     )
+    parser.add_argument(
+        "--reasoning",
+        choices=["keep", "off", "none"],
+        default="keep",
+        help="выровнять reasoning с агентом: off (Selectel) / none (Яндекс); "
+        "keep — не передавать (как в исторических прогонах)",
+    )
     args = parser.parse_args()
 
     prompt = build_prompt(args.repeat, fresh=args.fresh)
@@ -268,6 +301,7 @@ def main() -> None:  # sourcery skip: low-code-quality
                 args.pause,
                 None,
                 log_fh,
+                reasoning=args.reasoning,
             )
             results["yandex_header"] = run_scenario(
                 "2. Yandex + OpenAI-Project (как подставляет LiteLLM)",
@@ -277,6 +311,7 @@ def main() -> None:  # sourcery skip: low-code-quality
                 args.pause,
                 {"OpenAI-Project": os.getenv("YANDEX_FOLDER_ID", "test")},
                 log_fh,
+                reasoning=args.reasoning,
             )
 
         if args.only in (None, "selectel"):
@@ -288,6 +323,7 @@ def main() -> None:  # sourcery skip: low-code-quality
                 args.pause,
                 None,
                 log_fh,
+                reasoning=args.reasoning,
             )
 
     print("=== ВЫВОДЫ ===")
@@ -295,7 +331,9 @@ def main() -> None:  # sourcery skip: low-code-quality
         clean_1, clean_2 = results["yandex_clean"]
         head_1, _head_2 = results["yandex_header"]
 
-        if clean_2.get("status") != "OK":
+        if clean_2.get("status") == "SKIP":
+            print("⏭️ Яндекс: пропущен (нет ключа) — не запускали, а не недоступен.")
+        elif clean_2.get("status") != "OK":
             print("⚠️ Яндекс: запрос не выполнен, выводы делать нельзя.")
         elif cached_of(clean_2) > 0:
             print(
@@ -320,7 +358,9 @@ def main() -> None:  # sourcery skip: low-code-quality
 
     if args.only in (None, "selectel"):
         _sel_1, sel_2 = results["selectel_clean"]
-        if sel_2.get("status") != "OK":
+        if sel_2.get("status") == "SKIP":
+            print("⏭️ Selectel: пропущен (нет ключа) — не запускали, а не недоступен.")
+        elif sel_2.get("status") != "OK":
             print(
                 f"❌ Selectel недоступен: {sel_2.get('status')} "
                 f"{sel_2.get('error_body', '')[:60]}"

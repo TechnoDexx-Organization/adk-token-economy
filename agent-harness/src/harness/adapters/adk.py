@@ -457,15 +457,16 @@ class ADKAgentCallbacks:
                     cached_tokens=cached,
                     total_tokens=total,
                 )
-            except CostLimitExceeded:
+                self.cost_tracker.check_limit()
+            except CostLimitExceeded as exc:
                 # Бюджет исчерпан: помечаем состояние и останавливаем исполнение.
                 callback_context.state["cost_limit_exceeded"] = True
                 llm_response.content = Content(
                     role="model",
-                    parts=[Part(text=f"⛔ {CostLimitExceeded(self.cost_tracker.limit)}")],
+                    parts=[Part(text=f"⛔ {exc}")],
                 )
                 llm_response.error_code = "cost_limit_exceeded"
-                llm_response.error_message = str(CostLimitExceeded(self.cost_tracker.limit))
+                llm_response.error_message = str(exc)
                 return
         if not has_function_call:
             callback_context.state[self.flag_key] = False

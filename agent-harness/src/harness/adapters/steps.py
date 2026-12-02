@@ -189,7 +189,13 @@ class ToolResponseStep:
 class ModelResponseStep:
     """Обрабатывает ответ модели: пустоту, canary, метрики и лимит бюджета."""
 
-    def __init__(self, canary_guard=None, cost_tracker=None, flag_key: str = "_processed", empty_response_step=None):
+    def __init__(
+        self,
+        cost_tracker,
+        empty_response_step,
+        canary_guard=None,
+        flag_key: str = "_processed",
+    ):
         self.canary_guard = canary_guard
         self.cost_tracker = cost_tracker
         self.flag_key = flag_key

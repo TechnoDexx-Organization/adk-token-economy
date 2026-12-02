@@ -134,7 +134,7 @@ def test_apply_memory_search_appends_memories_and_facts_to_query():
     callbacks = ADKAgentCallbacks(memory_provider=memory, fact_memory_provider=facts)
     contents = [Content(role="user", parts=[Part(text="что я люблю?")])]
 
-    callbacks._apply_memory_search("session-1", contents)
+    callbacks.memory_search_step.apply("session-1", contents)
 
     text = contents[-1].parts[0].text
     assert text.startswith("что я люблю?")

@@ -16,7 +16,7 @@ from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
 from ..modules.window import SlidingWindow
-from .steps import EmptyResponseStep, ToneHintStep, ToolGuardStep
+from .steps import EmptyResponseStep, MemorySearchStep, ToneHintStep, ToolGuardStep
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,11 @@ class ADKAgentCallbacks:
             guards=self.guards, enable_hitl=self.enable_hitl, hitl_tools=self.hitl_tools
         )
         self.empty_response_step = EmptyResponseStep(flag_key=self.flag_key, event_to_text=self._event_to_text)
+        self.memory_search_step = MemorySearchStep(
+            memory_provider=self.memory_provider,
+            fact_memory_provider=self.fact_memory_provider,
+            secret_editor=self.secret_editor,
+        )
         self.tool_response_max_chars = 10_000
         self._processed_tool_ids: set[str] = set()
 
@@ -312,35 +317,6 @@ class ADKAgentCallbacks:
                             new_part = part.model_copy(update={"function_response": new_resp})
                             content.parts[idx] = new_part
 
-    def _apply_memory_search(self, session_id: str, new_contents: list) -> None:
-        if not new_contents:
-            return
-        if new_contents[-1].role == "user" and new_contents[-1].parts:
-            part = new_contents[-1].parts[0]
-            if query := (getattr(part, "text", "") or ""):
-                mem_text = ""
-                if self.memory_provider:
-                    if memories := self.memory_provider.search(query, limit=3):
-                        joined = "\n".join(f"- {m}" for m in memories)
-                        mem_text += f"\n\n[Relevant context from past conversations]:\n{joined}"
-                        logger.info("Найдено %d фрагментов в памяти.", len(memories))
-                if self.fact_memory_provider:
-                    if facts := self.fact_memory_provider.search(query, limit=5):
-                        joined_facts = "\n".join(f"- {f}" for f in facts)
-                        mem_text += f"\n\n[Known facts about user]:\n{joined_facts}"
-                        logger.info("Найдено %d фактов о пользователе.", len(facts))
-                if mem_text:
-                    safe_mem_text = (
-                        self.secret_editor.redact(
-                            mem_text, session_id=session_id, event_id="memory_context", role="system"
-                        )
-                        if self.secret_editor
-                        else mem_text
-                    )
-                    new_part = Part(text=query + safe_mem_text)
-                    new_parts = [new_part] + new_contents[-1].parts[1:]
-                    new_contents[-1] = Content(role="user", parts=new_parts)
-
     def before_model(self, callback_context: CallbackContext, llm_request: LlmRequest):
         session = callback_context.session
         if not session:
@@ -353,7 +329,7 @@ class ADKAgentCallbacks:
         new_contents = self._build_contents(session.id, selected)
         self._process_tool_responses(session.id, new_contents)
         if not is_tool_step:
-            self._apply_memory_search(session.id, new_contents)
+            self.memory_search_step.apply(session.id, new_contents)
             self.tone_hint_step.apply(new_contents, callback_context)
         window = self.window
         if window is not None:

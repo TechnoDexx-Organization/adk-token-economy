@@ -75,6 +75,44 @@ class ToolGuardStep:
         return None
 
 
+class MemorySearchStep:
+    """Дополняет запрос пользователя найденными воспоминаниями и фактами."""
+
+    def __init__(self, memory_provider=None, fact_memory_provider=None, secret_editor=None):
+        self.memory_provider = memory_provider
+        self.fact_memory_provider = fact_memory_provider
+        self.secret_editor = secret_editor
+
+    def apply(self, session_id: str, new_contents: list) -> None:
+        if not new_contents:
+            return
+        if new_contents[-1].role == "user" and new_contents[-1].parts:
+            part = new_contents[-1].parts[0]
+            if query := (getattr(part, "text", "") or ""):
+                mem_text = ""
+                if self.memory_provider:
+                    if memories := self.memory_provider.search(query, limit=3):
+                        joined = "\n".join(f"- {m}" for m in memories)
+                        mem_text += f"\n\n[Relevant context from past conversations]:\n{joined}"
+                        logger.info("Найдено %d фрагментов в памяти.", len(memories))
+                if self.fact_memory_provider:
+                    if facts := self.fact_memory_provider.search(query, limit=5):
+                        joined_facts = "\n".join(f"- {f}" for f in facts)
+                        mem_text += f"\n\n[Known facts about user]:\n{joined_facts}"
+                        logger.info("Найдено %d фактов о пользователе.", len(facts))
+                if mem_text:
+                    safe_mem_text = (
+                        self.secret_editor.redact(
+                            mem_text, session_id=session_id, event_id="memory_context", role="system"
+                        )
+                        if self.secret_editor
+                        else mem_text
+                    )
+                    new_part = Part(text=query + safe_mem_text)
+                    new_parts = [new_part] + new_contents[-1].parts[1:]
+                    new_contents[-1] = Content(role="user", parts=new_parts)
+
+
 class EmptyResponseStep:
     """Восстанавливает пустой ответ модели из последнего сообщения пользователя."""
 

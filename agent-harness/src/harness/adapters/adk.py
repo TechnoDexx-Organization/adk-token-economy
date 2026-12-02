@@ -16,6 +16,7 @@ from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
 from ..modules.window import SlidingWindow
+from .steps import ToneHintStep
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ class ADKAgentCallbacks:
         self.storage = storage
         self.window = window
         self.tone_hints = tone_hints or {}
+        self.tone_hint_step = ToneHintStep(tone_hints=self.tone_hints, analyzer=self.analyzer)
         self.guards = guards or []
         # Передаем storage в SecretEditor, чтобы аудит работал
         self.secret_editor = secret_editor or SecretEditor(storage=storage)
@@ -267,18 +269,6 @@ class ADKAgentCallbacks:
                 contents.append(Content(role=self._role_of(event), parts=parts))
         return contents
 
-    def _apply_tone_hint(self, new_contents: list, callback_context: CallbackContext):
-        if not self.analyzer or not self.tone_hints:
-            return
-        emotion = callback_context.state.get("current_emotion", "neutral")
-        tone_hint = self.tone_hints.get(emotion)
-        if tone_hint and new_contents and new_contents[-1].role == "user" and new_contents[-1].parts:
-            part = new_contents[-1].parts[0]
-            prefix = f"{part.text}\n\n" if part.text else ""
-            new_part = Part(text=f"{prefix}[Tone hint: {tone_hint}]")
-            new_parts = [new_part] + new_contents[-1].parts[1:]
-            new_contents[-1] = Content(role="user", parts=new_parts)
-
     def _process_tool_responses(self, session_id: str, contents: list[Content]) -> None:
         if not self.secret_editor:
             return
@@ -360,7 +350,7 @@ class ADKAgentCallbacks:
         self._process_tool_responses(session.id, new_contents)
         if not is_tool_step:
             self._apply_memory_search(session.id, new_contents)
-            self._apply_tone_hint(new_contents, callback_context)
+            self.tone_hint_step.apply(new_contents, callback_context)
         window = self.window
         if window is not None:
             mode = window.describe()

@@ -103,7 +103,7 @@ def test_apply_tone_hint_appends_hint_to_last_user_message():
         Content(role="user", parts=[Part(text="вопрос")]),
     ]
 
-    callbacks._apply_tone_hint(contents, context)
+    callbacks.tone_hint_step.apply(contents, context)
 
     assert contents[-1].parts[0].text == "вопрос\n\n[Tone hint: будь краток]"
     assert contents[0].parts[0].text == "прошлый ответ"

@@ -16,7 +16,7 @@ from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
 from ..modules.window import SlidingWindow
-from .steps import ToneHintStep
+from .steps import ToneHintStep, ToolGuardStep
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,9 @@ class ADKAgentCallbacks:
         self.ledger_key = "_ledger_upto"
 
         self.hitl_tools = {"run_shell_command", "write_file"}
+        self.tool_guard_step = ToolGuardStep(
+            guards=self.guards, enable_hitl=self.enable_hitl, hitl_tools=self.hitl_tools
+        )
         self.tool_response_max_chars = 10_000
         self._processed_tool_ids: set[str] = set()
 
@@ -375,41 +378,7 @@ class ADKAgentCallbacks:
         callback_context.state["model_name"] = llm_request.model
 
     def before_tool(self, tool, args, tool_context):
-        force_hitl = False
-        is_safe = False
-        for guard in self.guards:
-            decision = guard.check(tool.name, args, {})
-            if decision == GuardDecision.DENY:
-                return {"error": f"Tool '{tool.name}' blocked by security guard."}
-            elif decision == GuardDecision.REQUIRE_HITL:
-                force_hitl = True
-            elif decision == GuardDecision.ALLOW:
-                is_safe = True
-
-        needs_hitl = False
-        if force_hitl:
-            needs_hitl = True
-        elif not is_safe and self.enable_hitl and tool.name in self.hitl_tools:
-            needs_hitl = True
-
-        if needs_hitl:
-            args_str = json.dumps(args, sort_keys=True, ensure_ascii=False)
-            args_hash = hashlib.md5(args_str.encode("utf-8")).hexdigest()[:8]
-            state_key = f"hitl_approved_{tool.name}_{args_hash}"
-            state = getattr(tool_context, "state", {})
-            if not state.get(state_key):
-                return {
-                    "status": "confirmation_required",
-                    "message": (
-                        f"⚠️ HITL: Действие '{tool.name}' требует подтверждения пользователя. "
-                        f"Аргументы: {args}. "
-                        f"Спросите пользователя, разрешить ли это действие. "
-                        f"Если он согласен, вызовите инструмент `approve_action` с параметрами: "
-                        f"tool_name='{tool.name}', args_hash='{args_hash}'. "
-                        f"После этого вы сможете снова вызвать '{tool.name}'."
-                    ),
-                }
-        return None
+        return self.tool_guard_step.check(tool, args, tool_context)
 
     def after_model(self, callback_context: CallbackContext, llm_response: LlmResponse):
         is_empty = (

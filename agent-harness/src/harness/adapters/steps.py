@@ -1,4 +1,9 @@
+import hashlib
+import json
+
 from google.genai.types import Content, Part
+
+from ..core.interfaces import GuardDecision
 
 
 class ToneHintStep:
@@ -19,3 +24,49 @@ class ToneHintStep:
             new_part = Part(text=f"{prefix}[Tone hint: {tone_hint}]")
             new_parts = [new_part] + new_contents[-1].parts[1:]
             new_contents[-1] = Content(role="user", parts=new_parts)
+
+
+class ToolGuardStep:
+    """Проверяет вызов инструмента через guards и HITL."""
+
+    def __init__(self, guards=None, enable_hitl: bool = False, hitl_tools=None):
+        self.guards = guards or []
+        self.enable_hitl = enable_hitl
+        self.hitl_tools = hitl_tools or set()
+
+    def check(self, tool, args, tool_context):
+        force_hitl = False
+        is_safe = False
+        for guard in self.guards:
+            decision = guard.check(tool.name, args, {})
+            if decision == GuardDecision.DENY:
+                return {"error": f"Tool '{tool.name}' blocked by security guard."}
+            elif decision == GuardDecision.REQUIRE_HITL:
+                force_hitl = True
+            elif decision == GuardDecision.ALLOW:
+                is_safe = True
+
+        needs_hitl = False
+        if force_hitl:
+            needs_hitl = True
+        elif not is_safe and self.enable_hitl and tool.name in self.hitl_tools:
+            needs_hitl = True
+
+        if needs_hitl:
+            args_str = json.dumps(args, sort_keys=True, ensure_ascii=False)
+            args_hash = hashlib.md5(args_str.encode("utf-8")).hexdigest()[:8]
+            state_key = f"hitl_approved_{tool.name}_{args_hash}"
+            state = getattr(tool_context, "state", {})
+            if not state.get(state_key):
+                return {
+                    "status": "confirmation_required",
+                    "message": (
+                        f"⚠️ HITL: Действие '{tool.name}' требует подтверждения пользователя. "
+                        f"Аргументы: {args}. "
+                        f"Спросите пользователя, разрешить ли это действие. "
+                        f"Если он согласен, вызовите инструмент `approve_action` с параметрами: "
+                        f"tool_name='{tool.name}', args_hash='{args_hash}'. "
+                        f"После этого вы сможете снова вызвать '{tool.name}'."
+                    ),
+                }
+        return None

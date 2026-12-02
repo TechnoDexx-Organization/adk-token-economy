@@ -3,79 +3,89 @@
 ## ✅ Что уже сделано (Архитектурный фундамент)
 
 ### Базовые модули и безопасность
-- [x] SlidingWindow (экономия токенов, cap на сообщение)
-- [x] TextSparsifier (сушка текста)
-- [x] EmotionAnalyzer (анализ тональности)
-- [x] ColdStorage (ледник и аудит)
-- [x] SecretEditor (DLP, защита от утечек)
-- [x] HITL (Human-in-the-Loop с проверкой args_hash)
-- [x] Skills (динамические навыки)
-- [x] FileTools (чтение/запись файлов)
-- [x] Retry Logic (защита от сбоев API)
-- [x] Prompt Management (инструкции в .md файлах)
-- [x] MemoryProvider (RAG-заглушка через файл)
-- [x] FactMemoryProvider (`facts.jsonl` + инструмент `remember_fact`)
-- [x] Feature Flags (управление модулями через `.env`)
-- [x] LLM Factory (`llm_factory.py`) — Yandex, Selectel, Selectel Router
+
+- [X] SlidingWindow (экономия токенов, cap на сообщение)
+- [X] TextSparsifier (сушка текста)
+- [X] EmotionAnalyzer (анализ тональности)
+- [X] ColdStorage (ледник и аудит)
+- [X] SecretEditor (DLP, защита от утечек)
+- [X] HITL (Human-in-the-Loop с проверкой args_hash)
+- [X] Skills (динамические навыки)
+- [X] FileTools (чтение/запись файлов)
+- [X] Retry Logic (защита от сбоев API)
+- [X] Prompt Management (инструкции в .md файлах)
+- [X] MemoryProvider (RAG-заглушка через файл)
+- [X] FactMemoryProvider (`facts.jsonl` + инструмент `remember_fact`)
+- [X] Feature Flags (управление модулями через `.env`)
+- [X] LLM Factory (`llm_factory.py`) — Yandex, Selectel, Selectel Router
 
 ### 🛡️ Закрытые критические уязвимости (Аудит P0)
-- [x] **P0-1 (Экономия токенов):** Окно теперь применяется и на шагах с инструментами (контекст не раздувается).
-- [x] **P0-2 (Дублирование):** Защита от дублирования текста при многокомпонентных событиях.
-- [x] **P0-3 (Обратимость):** Переход на `difflib` opcodes. Точное восстановление текста после `replace` и `cap`.
-- [x] **P0-4 (Мультитенантность):** Изоляция кэшей по `session_id` + LRU-вытеснение (защита от утечек между пользователями и Memory Leak).
-- [x] **P0-5 (Defense in Depth):** Защита `run_shell_command` внутри `FileTools` (прямой обход Guard заблокирован).
-- [x] **P0-6 (Умный Guard):** Внедрен `GuardDecision` Enum, гибридная логика `DENY -> ALLOW -> HITL` (команды больше не блокируются тупо по черному списку).
-- [x] **P0-7 (Иммутабельность):** Ответы инструментов копируются, а не мутируют историю сессии.
-- [x] **P0-8 (Аудит DLP):** `SecretEditor` логирует вырезанные секреты (по `sha256`) в `ColdStorage`.
+
+- [X] **P0-1 (Экономия токенов):** Окно теперь применяется и на шагах с инструментами (контекст не раздувается).
+- [X] **P0-2 (Дублирование):** Защита от дублирования текста при многокомпонентных событиях.
+- [X] **P0-3 (Обратимость):** Переход на `difflib` opcodes. Точное восстановление текста после `replace` и `cap`.
+- [X] **P0-4 (Мультитенантность):** Изоляция кэшей по `session_id` + LRU-вытеснение (защита от утечек между пользователями и Memory Leak).
+- [X] **P0-5 (Defense in Depth):** Защита `run_shell_command` внутри `FileTools` (прямой обход Guard заблокирован).
+- [X] **P0-6 (Умный Guard):** Внедрен `GuardDecision` Enum, гибридная логика `DENY -> ALLOW -> HITL` (команды больше не блокируются тупо по черному списку).
+- [X] **P0-7 (Иммутабельность):** Ответы инструментов копируются, а не мутируют историю сессии.
+- [X] **P0-8 (Аудит DLP):** `SecretEditor` логирует вырезанные секреты (по `sha256`) в `ColdStorage`.
 
 ---
 
 ## 🚀 Следующие шаги (Backlog)
 
 ### 1. Архитектурный долг и чистота (Из аудита P1/P2)
+
 *Эти пункты важны для стабильности и переносимости библиотеки.*
-- [x] **Ленивые импорты (P1-9):** `harness/__init__.py` переведен на PEP 562 (`__getattr__`). `import harness` больше не тянет `google-adk`/`litellm`/`transformers` — они грузятся при первом обращении к символу. Проверено: после `import harness` и доступа к `SlidingWindow` ни одной тяжёлой зависимости в `sys.modules`.
-- [x] **Починить дефолты окна (P1-13):** В `SlidingWindow.select()` `if/elif` заменен на цепочку (`max_messages` → `max_turns` → `max_tokens`), неявный `max_turns=10` убран (без лимитов история сохраняется целиком). Добавлены 2 TDD-теста.
-- [x] **Логирование вместо `print` (P2-20):** Все 13 `print` заменены на `logging` (`adk.py`, `analyzer.py`, `storage.py`), в `harness/__init__.py` добавлен `NullHandler`. Полный дамп ответа модели переведен в `DEBUG`. В `pyproject.toml` добавлен `[tool.mypy]` (постепенная типизация).
-- [x] **Pythonpath в pyproject (P2-19):** `pythonpath = ["src"]` в `agent-harness/pyproject.toml` и `pythonpath = agent-harness/src` в корневом `pytest.ini`. Тесты идут на чистом клоне без `pip install -e .` — проверено с обеих сторон.
-- [x] **Разделить `ADKAgentCallbacks` (P1-14):** 441 строка и 6 ответственностей. Вынести шаги в отдельные классы пайплайна (LedgerStep, SparsifyStep, WindowStep и т.д.). **РЕШЕНО (02.12): Решено приятным коллективом единомышленников.**
+
+- [X] **Ленивые импорты (P1-9):** `harness/__init__.py` переведен на PEP 562 (`__getattr__`). `import harness` больше не тянет `google-adk`/`litellm`/`transformers` — они грузятся при первом обращении к символу. Проверено: после `import harness` и доступа к `SlidingWindow` ни одной тяжёлой зависимости в `sys.modules`.
+- [X] **Починить дефолты окна (P1-13):** В `SlidingWindow.select()` `if/elif` заменен на цепочку (`max_messages` → `max_turns` → `max_tokens`), неявный `max_turns=10` убран (без лимитов история сохраняется целиком). Добавлены 2 TDD-теста.
+- [X] **Логирование вместо `print` (P2-20):** Все 13 `print` заменены на `logging` (`adk.py`, `analyzer.py`, `storage.py`), в `harness/__init__.py` добавлен `NullHandler`. Полный дамп ответа модели переведен в `DEBUG`. В `pyproject.toml` добавлен `[tool.mypy]` (постепенная типизация).
+- [X] **Pythonpath в pyproject (P2-19):** `pythonpath = ["src"]` в `agent-harness/pyproject.toml` и `pythonpath = agent-harness/src` в корневом `pytest.ini`. Тесты идут на чистом клоне без `pip install -e .` — проверено с обеих сторон.
+- [X] **Разделить `ADKAgentCallbacks` (P1-14):** 441 строка и 6 ответственностей. Вынести шаги в отдельные классы пайплайна (LedgerStep, SparsifyStep, WindowStep и т.д.). **РЕШЕНО (02.12): Решено приятным коллективом единомышленников.**
 
 ### 2. Надежность и Мониторинг (Надежность)
-- [x] **Cost & Token Tracking:** Модуль подсчёта потраченных токенов и рублей. Остановка при превышении дневного лимита. **СДЕЛАНО (20.11):** новый модуль `modules/cost.py` (`CostTracker` — потокобезопасный, `threading.Lock`; `CostLimitExceeded`). Прайс из `HARNESS_MODEL_PRICING` (JSON) или параметра `pricing`, приоритет над `DEFAULT_PRICING`; fallback для неизвестных моделей (input=1.0, cached=0.5, output=1.0 ₽/1k). Формула: `(prompt-cached)*input + cached*cached_rate + output*output`. Лимит в рублях из `HARNESS_COST_LIMIT` (пусто = безлимит). Интеграция в `ADKAgentCallbacks`: имя модели сохраняется в `before_model` (`state["model_name"]`), в `after_model` вызывается `track()` + `check_limit()`; при превышении — флаг `state["cost_limit_exceeded"]=True` + ответ с `error_code="cost_limit_exceeded"` и остановка. Публичный API через `harness`: `configure_logging`, `CostTracker`, `CostLimitExceeded`. Добавлен `tests/test_cost.py` (26 тестов). `.env.example` создан; в `.env` добавлены секции Telemetry и Cost Tracking.
+
+- [X] **Cost & Token Tracking:** Модуль подсчёта потраченных токенов и рублей. Остановка при превышении дневного лимита. **СДЕЛАНО (20.11):** новый модуль `modules/cost.py` (`CostTracker` — потокобезопасный, `threading.Lock`; `CostLimitExceeded`). Прайс из `HARNESS_MODEL_PRICING` (JSON) или параметра `pricing`, приоритет над `DEFAULT_PRICING`; fallback для неизвестных моделей (input=1.0, cached=0.5, output=1.0 ₽/1k). Формула: `(prompt-cached)*input + cached*cached_rate + output*output`. Лимит в рублях из `HARNESS_COST_LIMIT` (пусто = безлимит). Интеграция в `ADKAgentCallbacks`: имя модели сохраняется в `before_model` (`state["model_name"]`), в `after_model` вызывается `track()` + `check_limit()`; при превышении — флаг `state["cost_limit_exceeded"]=True` + ответ с `error_code="cost_limit_exceeded"` и остановка. Публичный API через `harness`: `configure_logging`, `CostTracker`, `CostLimitExceeded`. Добавлен `tests/test_cost.py` (26 тестов). `.env.example` создан; в `.env` добавлены секции Telemetry и Cost Tracking.
   - *Источник данных:* `usage_metadata` из ADK-событий (token_count_*); `accumulated_token_usage` в новом формате DeepSeek (`chat_sessions/*.json`) как альтернатива.
-- [x] **Structured Logging:** Настройка JSON-логов (перекликается с P2-20). **СДЕЛАНО (20.11):** новый модуль `modules/telemetry.py` (`JsonFormatter` + `configure_logging()`). Ядро не настраивает логирование само (`NullHandler` остаётся) — `configure_logging()` вызывает приложение. Все Security-события переведены на `extra`-поля (`kind=ssrf_block/ssrf_dns_fail/ssrf_output/canary_hit/dlp_redact/guard_deny/guard_hitl/usage_metrics`, `session_id`, `event_id`, `direction`, `prompt_tokens`, `cached_tokens`), чтобы в Monium строились алерты по полям. Endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT`), `service.name` (`OTEL_SERVICE_NAME`) и ресурсы (`OTEL_RESOURCE_ATTRIBUTES`) — из env. Без extra — JSON в stdout; OTel-зависимости вынесены в optional extra `observability` (Yandex Monium / Managed Service for OpenTelemetry). Добавлен `tests/test_telemetry.py` (8 тестов).
-- [x] **Оптимизация `EmotionAnalyzer` (P2-21):** Модель грузится лениво при первом `analyze()`, а не в конструкторе; добавлен кэш результатов по тексту (с лимитом). *Асинхронность пропущена (20.11): ADK-колбэки синхронны, async-версия требует асинхронного пайплайна — отложено до перехода на async-агента.*
-- [x] **Оптимизация `memory.py` (P2-23):** Добавлен общий кэш `_JsonlKeywordIndex` с инвалидацией по mtime для `FileMemoryProvider` и `FactMemoryProvider` (после `add_fact` индекс сбрасывается явно). Добавлен `tests/test_memory.py` (5 тестов). В перспективе — замена на `VectorMemoryProvider`.
+- [X] **Structured Logging:** Настройка JSON-логов (перекликается с P2-20). **СДЕЛАНО (20.11):** новый модуль `modules/telemetry.py` (`JsonFormatter` + `configure_logging()`). Ядро не настраивает логирование само (`NullHandler` остаётся) — `configure_logging()` вызывает приложение. Все Security-события переведены на `extra`-поля (`kind=ssrf_block/ssrf_dns_fail/ssrf_output/canary_hit/dlp_redact/guard_deny/guard_hitl/usage_metrics`, `session_id`, `event_id`, `direction`, `prompt_tokens`, `cached_tokens`), чтобы в Monium строились алерты по полям. Endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT`), `service.name` (`OTEL_SERVICE_NAME`) и ресурсы (`OTEL_RESOURCE_ATTRIBUTES`) — из env. Без extra — JSON в stdout; OTel-зависимости вынесены в optional extra `observability` (Yandex Monium / Managed Service for OpenTelemetry). Добавлен `tests/test_telemetry.py` (8 тестов).
+- [X] **Оптимизация `EmotionAnalyzer` (P2-21):** Модель грузится лениво при первом `analyze()`, а не в конструкторе; добавлен кэш результатов по тексту (с лимитом). *Асинхронность пропущена (20.11): ADK-колбэки синхронны, async-версия требует асинхронного пайплайна — отложено до перехода на async-агента.*
+- [X] **Оптимизация `memory.py` (P2-23):** Добавлен общий кэш `_JsonlKeywordIndex` с инвалидацией по mtime для `FileMemoryProvider` и `FactMemoryProvider` (после `add_fact` индекс сбрасывается явно). Добавлен `tests/test_memory.py` (5 тестов). В перспективе — замена на `VectorMemoryProvider`.
 
 ### 3. Продвинутая архитектура (Масштабирование)
+
 - [ ] **Multi-Agent System:** Создание агента-Оркестратора, который передаёт задачи специализированным агентам (Кодер, Аналитик и т.д.).
 - [ ] **Human-in-the-Loop v2:** Добавление кнопок «Approve/Reject» в UI (вместо текстового ввода).
 - [ ] **Интеграция с настоящим RAG:**
-  - [x] **BGE-M3 поднят в Podman** (порт 9932). Эмбеддинги работают (1024 числа).
-  - [x] **`podman-compose.yml`** подготовлен для BGE-M3 + Qdrant.
+  - [X] **BGE-M3 поднят в Podman** (порт 9932). Эмбеддинги работают (1024 числа).
+  - [X] **`podman-compose.yml`** подготовлен для BGE-M3 + Qdrant.
   - [ ] **`VectorMemoryProvider`** на базе BGE-M3 + Qdrant (семантический поиск).
 - [ ] **Плагинная система для `MemoryProvider` (Entry Points):** Возможность подключать новые БД (Qdrant, YDB, Postgres) как внешние Python-пакеты (плагины) без изменения кода ядра `agent-harness`. Регистрация через `pyproject.toml`.
 - [ ] **Плагинная система для `Guard`/`PreProcessor`:** Вынести проверки безопасности (SSRF-фильтр, канареечные токены, деобфускатор) в отдельные пакеты-плагины, чтобы не раздувать ядро.
 - [ ] **Qdrant Agent Skills:** Интеграция skill-слоя (`skills.qdrant.tech`) для принятия архитектурных решений по Qdrant.
 
 ### 4. Продукт и Дистрибуция (Выход в мир)
+
 - [ ] **Паспортизация агентов:** Упаковка агента в YAML-паспорт и ZIP-архив.
 - [ ] **Docker/Podman:** Контейнеризация проекта для On-Premise версии.
 - [ ] **Кастомный UI:** Интеграция готового интерфейса от «Незримого Собеседника».
 
 ### 5. Гигиена проекта (Из аудита P2)
-- [x] **Актуализация README (P2-15):** Описаны все модули (13 строк таблицы с `adapters/adk.py`), исправлено число тестов (40), добавлены секции про ленивые импорты, цепочку окна (без неявного `max_turns=10`), обратимость через opcodes и запуск без установки.
-- [x] **Метаданные пакета (P2-16):** Добавлены `LICENSE` (MIT), `authors`, `classifiers`, `keywords`, маркер `py.typed`.
-- [x] **CI/CD (P2-17):** `.github/workflows/ci.yml` — ruff check, ruff format --check, pytest, mypy (пока `continue-on-error`, строгость включается постепенно). mypy добавлен в extra `dev`.
-- [x] **Депрекация `token-economy-lib` (P2-24):** В README пакета добавлена шапка-заглушка со ссылкой на `agent-harness`.
+
+- [X] **Актуализация README (P2-15):** Описаны все модули (13 строк таблицы с `adapters/adk.py`), исправлено число тестов (40), добавлены секции про ленивые импорты, цепочку окна (без неявного `max_turns=10`), обратимость через opcodes и запуск без установки.
+- [X] **Метаданные пакета (P2-16):** Добавлены `LICENSE` (MIT), `authors`, `classifiers`, `keywords`, маркер `py.typed`.
+- [X] **CI/CD (P2-17):** `.github/workflows/ci.yml` — ruff check, ruff format --check, pytest, mypy (пока `continue-on-error`, строгость включается постепенно). mypy добавлен в extra `dev`.
+- [X] **Депрекация `token-economy-lib` (P2-24):** В README пакета добавлена шапка-заглушка со ссылкой на `agent-harness`.
 
 ### 6. Продвинутая безопасность (Security Hardening)
+
 *Это следующий уровень защиты. Нужен, когда агент выйдет за пределы локальной машины.*
-- [x] **Защита от SSRF (Server-Side Request Forgery):** Запретить `HttpMemoryProvider` обращаться к `127.0.0.1`, `localhost` и приватным подсетям. **СДЕЛАНО (20.11):** новый модуль `modules/ssrf.py` (`is_safe_url`/`find_blocked_urls`): localhost-алиасы, RFC1918/CGNAT/link-local (метаданные облака), не-HTTP схемы, IPv4-in-IPv6, DNS-rebinding, fail closed при ошибке DNS. `HttpMemoryProvider` проверяет URL в конструкторе и перед каждым `search()`, редиректы не переходятся. SSRF-контроль добавлен и в вывод `run_shell_command`.
+
+- [X] **Защита от SSRF (Server-Side Request Forgery):** Запретить `HttpMemoryProvider` обращаться к `127.0.0.1`, `localhost` и приватным подсетям. **СДЕЛАНО (20.11):** новый модуль `modules/ssrf.py` (`is_safe_url`/`find_blocked_urls`): localhost-алиасы, RFC1918/CGNAT/link-local (метаданные облака), не-HTTP схемы, IPv4-in-IPv6, DNS-rebinding, fail closed при ошибке DNS. `HttpMemoryProvider` проверяет URL в конструкторе и перед каждым `search()`, редиректы не переходятся. SSRF-контроль добавлен и в вывод `run_shell_command`.
 - [ ] **Песочница для инструментов (Sandboxing):** Изолировать выполнение `run_shell_command` (например, в Podman/Docker или `nsjail`), чтобы даже при обходе Guard агент не мог навредить основной системе.
-- [x] **Outbound DLP:** Прогонять через `SecretEditor` не только входящие сообщения, но и исходящие данные (записываемые файлы, внешние HTTP-запросы). **СДЕЛАНО (20.11):** `FileTools.write_file` вырезает секреты до записи на диск (аудит `kind=redaction`, `role=outbound`); исходящие HTTP (`HttpMemoryProvider`) закрыты SSRF-фильтром.
+- [X] **Outbound DLP:** Прогонять через `SecretEditor` не только входящие сообщения, но и исходящие данные (записываемые файлы, внешние HTTP-запросы). **СДЕЛАНО (20.11):** `FileTools.write_file` вырезает секреты до записи на диск (аудит `kind=redaction`, `role=outbound`); исходящие HTTP (`HttpMemoryProvider`) закрыты SSRF-фильтром.
 - [ ] **`PromptChunkGuard` (Защита от Prompt Injection):** Реализация сравнения запроса с чанками системного промпта (семантическое/эмоциональное), чтобы блокировать попытки вывести агента из роли. *Частично закрыто канареечными токенами (входящие провокации с маркером блокируются); полноценное семантическое сравнение с чанками промпта — отдельная задача (нужен embedding-бэкенд).*
-- [x] **Канареечные токены (Canary Tokens):** Вставить уникальные маркеры в системный промпт. Если они появляются во входящем тексте — сигнал инъекции. **СДЕЛАНО (20.11):** новый модуль `modules/canary.py` (`CanaryGuard`, криптостойкий маркер на сессию). `ADKAgentCallbacks(canary_guard=...)`: маркер в ответе модели => `state["canary_leak"]=True` + аудит; маркер/sha256 во входящем тексте => сообщение заменяется заглушкой `[BLOCKED...]` и не уходит в модель. В ледник пишется только факт хита.
+- [X] **Канареечные токены (Canary Tokens):** Вставить уникальные маркеры в системный промпт. Если они появляются во входящем тексте — сигнал инъекции. **СДЕЛАНО (20.11):** новый модуль `modules/canary.py` (`CanaryGuard`, криптостойкий маркер на сессию). `ADKAgentCallbacks(canary_guard=...)`: маркер в ответе модели => `state["canary_leak"]=True` + аудит; маркер/sha256 во входящем тексте => сообщение заменяется заглушкой `[BLOCKED...]` и не уходит в модель. В ледник пишется только факт хита.
 - [ ] **Пре-сканирование входа маленькой моделью:** Использовать `rubert-tiny2` (или отдельный классификатор) как дешевый локальный фильтр *до* основного LLM (поиск паттернов инъекций и обфускации).
 - [ ] **Деобфускация на входе (Interleaving/Shuffle):** Если входящий текст похож на шифр с перестановкой — разделить его на каналы и проверить *оба* через `SecretEditor` и `PromptChunkGuard`.
 - [ ] **Stego-транспорт (Neural Steganography):** Опциональный модуль для сокрытия передаваемых данных в шуме (с использованием диффузионных моделей). Позволяет передавать данные через враждебные сети (DPI), где трафик выглядит как случайный шум или безобидные картинки.
@@ -83,6 +93,8 @@
 ---
 
 ## 📝 Заметки на полях
+
+- 02.12.2026: Закрыт P1-14, следующий Sandboxing (по приоритетности и важности)
 - *20.11.2026: Закрыт блок «Продвинутая безопасность» (раздел 6): SSRF-фильтр (`modules/ssrf.py`), Outbound DLP в `FileTools.write_file`, Canary Tokens (`modules/canary.py` + интеграция в `ADKAgentCallbacks`). 75 тестов. `token-economy-lib` признана мёртвой — вся работа только в `agent-harness`. Остались в разделе 6: Sandboxing (нужен Podman/nsjail), PromptChunkGuard (частично закрыт канарейками, нужно семантическое сравнение), пре-сканирование маленькой моделью, деобфускация, Stego.*
 - *20.11.2026: Закрыт блок «Structured Logging» (раздел 2): `modules/telemetry.py` + 8 тестов, все Security-события на `extra`, pyproject extra `observability`, README обновлён. 83 теста. Остался раздел 2: Cost & Token Tracking (нужны `chat_sessions/*.json`).*
 - *20.11.2026: Закрыт блок «Cost & Token Tracking» (раздел 2): `modules/cost.py` (`CostTracker`+`CostLimitExceeded`) + 26 тестов, интеграция в `ADKAgentCallbacks` (`before_model`/`after_model`), env `HARNESS_COST_LIMIT`/`HARNESS_MODEL_PRICING`, публичный API через `harness`. `.env.example` создан, `.env` дополнен секциями Telemetry/Cost. 109 тестов проходят. Раздел 2 закрыт полностью.*

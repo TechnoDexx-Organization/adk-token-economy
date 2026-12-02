@@ -5,6 +5,7 @@ import logging
 from google.genai.types import Content, Part
 
 from ..core.interfaces import GuardDecision
+from ..modules.cost import CostLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -134,3 +135,64 @@ class EmptyResponseStep:
                         llm_response.error_code = None
                         llm_response.error_message = None
                     break
+
+
+class ModelResponseStep:
+    """Обрабатывает ответ модели: пустоту, canary, метрики и лимит бюджета."""
+
+    def __init__(self, canary_guard=None, cost_tracker=None, flag_key: str = "_processed", empty_response_step=None):
+        self.canary_guard = canary_guard
+        self.cost_tracker = cost_tracker
+        self.flag_key = flag_key
+        self.empty_response_step = empty_response_step
+
+    def handle(self, callback_context, llm_response) -> None:
+        is_empty = (
+            not llm_response.content
+            or not llm_response.content.parts
+            or not any(p.text for p in llm_response.content.parts)
+        )
+        if is_empty:
+            self.empty_response_step.handle(callback_context, llm_response)
+            return
+        has_function_call = any(part.function_call is not None for part in llm_response.content.parts)
+        if reply_text := "".join(part.text for part in llm_response.content.parts if part.text):
+            if self.canary_guard and self.canary_guard.check_outgoing(
+                reply_text, session_id=getattr(callback_context.session, "id", "")
+            ):
+                # Маркер в ответе модели => системный промпт утёк наружу.
+                callback_context.state["canary_leak"] = True
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("Ответ модели:\n%s\n%s", reply_text, "=" * 20)
+        if llm_response.usage_metadata:
+            cached = getattr(llm_response.usage_metadata, "cached_content_token_count", 0)
+            prompt = getattr(llm_response.usage_metadata, "prompt_token_count", 0)
+            total = getattr(llm_response.usage_metadata, "total_token_count", 0)
+            logger.info(
+                "Метрики: prompt=%s, cached=%s",
+                prompt,
+                cached,
+                extra={"kind": "usage_metrics", "prompt_tokens": prompt, "cached_tokens": cached},
+            )
+            try:
+                model_name = callback_context.state.get("model_name", "unknown")
+                self.cost_tracker.track(
+                    model_name=model_name,
+                    prompt_tokens=prompt,
+                    cached_tokens=cached,
+                    total_tokens=total,
+                )
+                self.cost_tracker.check_limit()
+            except CostLimitExceeded as exc:
+                # Бюджет исчерпан: помечаем состояние и останавливаем исполнение.
+                callback_context.state["cost_limit_exceeded"] = True
+                llm_response.content = Content(
+                    role="model",
+                    parts=[Part(text=f"⛔ {exc}")],
+                )
+                llm_response.error_code = "cost_limit_exceeded"
+                llm_response.error_message = str(exc)
+                return
+        if not has_function_call:
+            callback_context.state[self.flag_key] = False
+            logger.debug("after_model: финал, флаг снят")

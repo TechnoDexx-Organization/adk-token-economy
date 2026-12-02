@@ -10,13 +10,13 @@ from google.genai.types import Content, Part
 from ..core.interfaces import GuardDecision
 from ..modules.analyzer import EmotionAnalyzer
 from ..modules.canary import CanaryGuard
-from ..modules.cost import CostLimitExceeded, CostTracker
+from ..modules.cost import CostTracker
 from ..modules.memory import FactMemoryProvider, MemoryProvider
 from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
 from ..modules.window import SlidingWindow
-from .steps import EmptyResponseStep, MemorySearchStep, ToneHintStep, ToolGuardStep
+from .steps import EmptyResponseStep, MemorySearchStep, ModelResponseStep, ToneHintStep, ToolGuardStep
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,12 @@ class ADKAgentCallbacks:
             memory_provider=self.memory_provider,
             fact_memory_provider=self.fact_memory_provider,
             secret_editor=self.secret_editor,
+        )
+        self.model_response_step = ModelResponseStep(
+            canary_guard=self.canary_guard,
+            cost_tracker=self.cost_tracker,
+            flag_key=self.flag_key,
+            empty_response_step=self.empty_response_step,
         )
         self.tool_response_max_chars = 10_000
         self._processed_tool_ids: set[str] = set()
@@ -358,52 +364,4 @@ class ADKAgentCallbacks:
         return self.tool_guard_step.check(tool, args, tool_context)
 
     def after_model(self, callback_context: CallbackContext, llm_response: LlmResponse):
-        is_empty = (
-            not llm_response.content
-            or not llm_response.content.parts
-            or not any(p.text for p in llm_response.content.parts)
-        )
-        if is_empty:
-            self.empty_response_step.handle(callback_context, llm_response)
-            return
-        has_function_call = any(part.function_call is not None for part in llm_response.content.parts)
-        if reply_text := "".join(part.text for part in llm_response.content.parts if part.text):
-            if self.canary_guard and self.canary_guard.check_outgoing(
-                reply_text, session_id=getattr(callback_context.session, "id", "")
-            ):
-                # Маркер в ответе модели => системный промпт утёк наружу.
-                callback_context.state["canary_leak"] = True
-            if logger.isEnabledFor(logging.DEBUG):
-                logger.debug("Ответ модели:\n%s\n%s", reply_text, "=" * 20)
-        if llm_response.usage_metadata:
-            cached = getattr(llm_response.usage_metadata, "cached_content_token_count", 0)
-            prompt = getattr(llm_response.usage_metadata, "prompt_token_count", 0)
-            total = getattr(llm_response.usage_metadata, "total_token_count", 0)
-            logger.info(
-                "Метрики: prompt=%s, cached=%s",
-                prompt,
-                cached,
-                extra={"kind": "usage_metrics", "prompt_tokens": prompt, "cached_tokens": cached},
-            )
-            try:
-                model_name = callback_context.state.get("model_name", "unknown")
-                self.cost_tracker.track(
-                    model_name=model_name,
-                    prompt_tokens=prompt,
-                    cached_tokens=cached,
-                    total_tokens=total,
-                )
-                self.cost_tracker.check_limit()
-            except CostLimitExceeded as exc:
-                # Бюджет исчерпан: помечаем состояние и останавливаем исполнение.
-                callback_context.state["cost_limit_exceeded"] = True
-                llm_response.content = Content(
-                    role="model",
-                    parts=[Part(text=f"⛔ {exc}")],
-                )
-                llm_response.error_code = "cost_limit_exceeded"
-                llm_response.error_message = str(exc)
-                return
-        if not has_function_call:
-            callback_context.state[self.flag_key] = False
-            logger.debug("after_model: финал, флаг снят")
+        return self.model_response_step.handle(callback_context, llm_response)

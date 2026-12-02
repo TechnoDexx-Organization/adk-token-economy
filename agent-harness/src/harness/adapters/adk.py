@@ -16,7 +16,7 @@ from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
 from ..modules.window import SlidingWindow
-from .steps import ToneHintStep, ToolGuardStep
+from .steps import EmptyResponseStep, ToneHintStep, ToolGuardStep
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ class ADKAgentCallbacks:
         self.tool_guard_step = ToolGuardStep(
             guards=self.guards, enable_hitl=self.enable_hitl, hitl_tools=self.hitl_tools
         )
+        self.empty_response_step = EmptyResponseStep(flag_key=self.flag_key, event_to_text=self._event_to_text)
         self.tool_response_max_chars = 10_000
         self._processed_tool_ids: set[str] = set()
 
@@ -387,7 +388,7 @@ class ADKAgentCallbacks:
             or not any(p.text for p in llm_response.content.parts)
         )
         if is_empty:
-            self._handle_empty_response(callback_context, llm_response)
+            self.empty_response_step.handle(callback_context, llm_response)
             return
         has_function_call = any(part.function_call is not None for part in llm_response.content.parts)
         if reply_text := "".join(part.text for part in llm_response.content.parts if part.text):
@@ -430,18 +431,3 @@ class ADKAgentCallbacks:
         if not has_function_call:
             callback_context.state[self.flag_key] = False
             logger.debug("after_model: финал, флаг снят")
-
-    def _handle_empty_response(self, callback_context: CallbackContext, llm_response: LlmResponse):
-        callback_context.state[self.flag_key] = False
-        error_count = callback_context.state.get("error_count", 0) + 1
-        callback_context.state["error_count"] = error_count
-        reason = f"Сбой API: {llm_response.error_code}" if llm_response.error_code else "Модель вернула пустоту"
-        logger.warning("%s. Сбой №%d.", reason, error_count)
-        if session := callback_context.session:
-            for event in reversed(session.events):
-                if event.author == "user":
-                    if text := self._event_to_text(event):
-                        llm_response.content = Content(role="model", parts=[Part(text=text)])
-                        llm_response.error_code = None
-                        llm_response.error_message = None
-                    break

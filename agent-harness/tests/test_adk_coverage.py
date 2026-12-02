@@ -214,7 +214,7 @@ def test_handle_empty_response_restores_last_user_message():
     context = FakeContext(FakeSession(events), state={callbacks.flag_key: True})
     llm_response = LlmResponse(error_code="500")
 
-    callbacks._handle_empty_response(context, llm_response)
+    callbacks.empty_response_step.handle(context, llm_response)
 
     assert context.state[callbacks.flag_key] is False
     assert context.state["error_count"] == 1

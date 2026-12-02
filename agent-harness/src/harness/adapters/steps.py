@@ -1,9 +1,12 @@
 import hashlib
 import json
+import logging
 
 from google.genai.types import Content, Part
 
 from ..core.interfaces import GuardDecision
+
+logger = logging.getLogger(__name__)
 
 
 class ToneHintStep:
@@ -70,3 +73,26 @@ class ToolGuardStep:
                     ),
                 }
         return None
+
+
+class EmptyResponseStep:
+    """Восстанавливает пустой ответ модели из последнего сообщения пользователя."""
+
+    def __init__(self, flag_key: str, event_to_text):
+        self.flag_key = flag_key
+        self.event_to_text = event_to_text
+
+    def handle(self, callback_context, llm_response) -> None:
+        callback_context.state[self.flag_key] = False
+        error_count = callback_context.state.get("error_count", 0) + 1
+        callback_context.state["error_count"] = error_count
+        reason = f"Сбой API: {llm_response.error_code}" if llm_response.error_code else "Модель вернула пустоту"
+        logger.warning("%s. Сбой №%d.", reason, error_count)
+        if session := callback_context.session:
+            for event in reversed(session.events):
+                if event.author == "user":
+                    if text := self.event_to_text(event):
+                        llm_response.content = Content(role="model", parts=[Part(text=text)])
+                        llm_response.error_code = None
+                        llm_response.error_message = None
+                    break

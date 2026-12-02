@@ -7,7 +7,6 @@ from google.adk.agents.callback_context import CallbackContext
 from google.adk.models import LlmRequest, LlmResponse
 from google.genai.types import Content, Part
 
-from ..core.interfaces import GuardDecision
 from ..modules.analyzer import EmotionAnalyzer
 from ..modules.canary import CanaryGuard
 from ..modules.cost import CostTracker

@@ -16,7 +16,14 @@ from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
 from ..modules.window import SlidingWindow
-from .steps import EmptyResponseStep, MemorySearchStep, ModelResponseStep, ToneHintStep, ToolGuardStep
+from .steps import (
+    EmptyResponseStep,
+    MemorySearchStep,
+    ModelResponseStep,
+    ToneHintStep,
+    ToolGuardStep,
+    ToolResponseStep,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -76,12 +83,16 @@ class ADKAgentCallbacks:
             empty_response_step=self.empty_response_step,
         )
         self.tool_response_max_chars = 10_000
-        self._processed_tool_ids: set[str] = set()
 
         self._sparse_cache: dict[str, str] = {}
         self._emotion_cache: dict[str, str] = {}
         self._final_cache: dict[str, str] = {}
         self._cache_max_size = 4096
+        self.tool_response_step = ToolResponseStep(
+            secret_editor=self.secret_editor,
+            tool_response_max_chars=self.tool_response_max_chars,
+            cache_max_size=self._cache_max_size,
+        )
 
     def _event_to_text(self, event) -> str:
         if not event.content or not event.content.parts:
@@ -284,45 +295,6 @@ class ADKAgentCallbacks:
                 contents.append(Content(role=self._role_of(event), parts=parts))
         return contents
 
-    def _process_tool_responses(self, session_id: str, contents: list[Content]) -> None:
-        if not self.secret_editor:
-            return
-        for content in contents:
-            if not content.parts:
-                continue
-            for idx, part in enumerate(content.parts):
-                resp = getattr(part, "function_response", None)
-                if resp is not None:
-                    if not (resp_id := getattr(resp, "id", None)):
-                        raw = (
-                            f"{resp.name}|{json.dumps(resp.response, sort_keys=True, ensure_ascii=False, default=str)}"
-                        )
-                        resp_id = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
-                    cache_key = self._cache_key(session_id, resp_id)
-                    if cache_key in self._processed_tool_ids:
-                        continue
-                    if len(self._processed_tool_ids) > self._cache_max_size:
-                        self._processed_tool_ids.clear()
-                    self._processed_tool_ids.add(cache_key)
-                    response = resp.response
-                    if isinstance(response, dict):
-                        new_response = dict(response)
-                        changed = False
-                        for key, value in new_response.items():
-                            if isinstance(value, str):
-                                safe = self.secret_editor.redact(
-                                    value, session_id=session_id, event_id="tool_response", role="tool"
-                                )
-                                if len(safe) > self.tool_response_max_chars:
-                                    safe = f"{safe[: self.tool_response_max_chars]}\n...[TRUNCATED: {len(value)} -> {self.tool_response_max_chars}]"
-                                if safe != value:
-                                    new_response[key] = safe
-                                    changed = True
-                        if changed:
-                            new_resp = resp.model_copy(update={"response": new_response})
-                            new_part = part.model_copy(update={"function_response": new_resp})
-                            content.parts[idx] = new_part
-
     def before_model(self, callback_context: CallbackContext, llm_request: LlmRequest):
         session = callback_context.session
         if not session:
@@ -333,7 +305,7 @@ class ADKAgentCallbacks:
             self._process_last_user_message(session, callback_context)
         selected = self._select_events(session)
         new_contents = self._build_contents(session.id, selected)
-        self._process_tool_responses(session.id, new_contents)
+        self.tool_response_step.apply(session.id, new_contents)
         if not is_tool_step:
             self.memory_search_step.apply(session.id, new_contents)
             self.tone_hint_step.apply(new_contents, callback_context)

@@ -118,7 +118,7 @@ def test_process_tool_responses_redacts_secret_in_tool_output():
     response = FunctionResponse(name="read_file", response={"content": f"ключ: {secret}"})
     contents = [Content(role="model", parts=[Part(function_response=response)])]
 
-    callbacks._process_tool_responses("session-1", contents)
+    callbacks.tool_response_step.apply("session-1", contents)
 
     processed = contents[0].parts[0].function_response.response["content"]
     assert secret not in processed

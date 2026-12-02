@@ -137,6 +137,55 @@ class EmptyResponseStep:
                     break
 
 
+class ToolResponseStep:
+    """Вычищает секреты из ответов инструментов и обрезает слишком длинные значения."""
+
+    def __init__(self, secret_editor=None, tool_response_max_chars: int = 10_000, cache_max_size: int = 4096):
+        self.secret_editor = secret_editor
+        self.tool_response_max_chars = tool_response_max_chars
+        self.cache_max_size = cache_max_size
+        self._processed_tool_ids: set[str] = set()
+
+    def apply(self, session_id: str, contents: list) -> None:
+        if not self.secret_editor:
+            return
+        for content in contents:
+            if not content.parts:
+                continue
+            for idx, part in enumerate(content.parts):
+                resp = getattr(part, "function_response", None)
+                if resp is not None:
+                    if not (resp_id := getattr(resp, "id", None)):
+                        raw = (
+                            f"{resp.name}|{json.dumps(resp.response, sort_keys=True, ensure_ascii=False, default=str)}"
+                        )
+                        resp_id = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+                    cache_key = f"{session_id}:{resp_id}"
+                    if cache_key in self._processed_tool_ids:
+                        continue
+                    if len(self._processed_tool_ids) > self.cache_max_size:
+                        self._processed_tool_ids.clear()
+                    self._processed_tool_ids.add(cache_key)
+                    response = resp.response
+                    if isinstance(response, dict):
+                        new_response = dict(response)
+                        changed = False
+                        for key, value in new_response.items():
+                            if isinstance(value, str):
+                                safe = self.secret_editor.redact(
+                                    value, session_id=session_id, event_id="tool_response", role="tool"
+                                )
+                                if len(safe) > self.tool_response_max_chars:
+                                    safe = f"{safe[: self.tool_response_max_chars]}\n...[TRUNCATED: {len(value)} -> {self.tool_response_max_chars}]"
+                                if safe != value:
+                                    new_response[key] = safe
+                                    changed = True
+                        if changed:
+                            new_resp = resp.model_copy(update={"response": new_response})
+                            new_part = part.model_copy(update={"function_response": new_resp})
+                            content.parts[idx] = new_part
+
+
 class ModelResponseStep:
     """Обрабатывает ответ модели: пустоту, canary, метрики и лимит бюджета."""
 

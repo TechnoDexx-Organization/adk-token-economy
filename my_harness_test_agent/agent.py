@@ -17,6 +17,7 @@ from harness import (
     SlidingWindow,
     TextSparsifier,
     build_llm_model,
+    make_sandbox_tool,
 )
 from harness.adapters.adk import ADKAgentCallbacks
 from harness.modules.secret_editor import SecretEditor
@@ -157,7 +158,7 @@ def remember_fact(fact: str, tool_context: ToolContext) -> str:
 
 skills_dir = pathlib.Path(BASE_DIR) / "skills"
 tools_list = [
-    file_tools.run_shell_command,
+    make_sandbox_tool(base_dir=BASE_DIR),
     file_tools.write_file,
     file_tools.read_file,
 ]

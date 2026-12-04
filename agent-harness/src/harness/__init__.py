@@ -41,6 +41,8 @@ _EXPORTS: dict[str, str] = {
     "configure_logging": ".modules.telemetry",
     "CostTracker": ".modules.cost",
     "CostLimitExceeded": ".modules.cost",
+    "PodmanSandbox": ".modules.sandbox",
+    "make_sandbox_tool": ".modules.sandbox_tool",
 }
 
 __all__ = list(_EXPORTS)

@@ -1,0 +1,21 @@
+# Dockerfile для песочницы на Debian
+FROM docker.io/library/debian:bookworm-slim
+
+# 1. Устанавливаем только абсолютный минимум для работы скриптов
+#    (например, python3, если проверяемые скрипты на Python)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# 2. Создаём непривилегированного пользователя и рабочую директорию
+RUN useradd --create-home --shell /usr/sbin/nologin sandboxuser \
+    && mkdir -p /work \
+    && chown sandboxuser:sandboxuser /work
+
+# 3. Переключаемся на этого пользователя
+USER sandboxuser
+WORKDIR /work
+
+# 4. Точка входа будет переопределена при запуске
+CMD ["/bin/bash"]

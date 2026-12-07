@@ -16,6 +16,7 @@ from harness import (
     ShellCommandGuard,
     SlidingWindow,
     TextSparsifier,
+    VectorMemoryProvider,
     build_llm_model,
     make_sandbox_tool,
 )
@@ -51,6 +52,21 @@ def get_memory_provider():
     if provider_type == "http" and (url := os.getenv("MEMORY_HTTP_URL")):
         print(f"🧠 Используем внешний RAG: {url}")
         return HttpMemoryProvider(url, api_key=os.getenv("MEMORY_HTTP_API_KEY", ""))
+
+    if provider_type == "vector":
+        qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
+        embedding_url = os.getenv(
+            "EMBEDDING_URL", "http://127.0.0.1:9932/v1/embeddings"
+        )
+        reranker_url = os.getenv("RERANKER_URL", "http://127.0.0.1:9933/v1/rerank")
+        print(f"🧠 Используем гибридный RAG (Qdrant): {qdrant_url}")
+        return VectorMemoryProvider(
+            qdrant_url=qdrant_url,
+            embedding_url=embedding_url,
+            reranker_url=reranker_url,
+            collection_name=os.getenv("QDRANT_COLLECTION", "memory"),
+            tenant_id=os.getenv("MEMORY_TENANT_ID", "default"),
+        )
 
     print("🧠 Используем локальный файловый поиск (cold_storage.jsonl)")
     return FileMemoryProvider(os.path.join(BASE_DIR, "cold_storage.jsonl"))

@@ -28,6 +28,7 @@ _EXPORTS: dict[str, str] = {
     "FileMemoryProvider": ".modules.memory",
     "HttpMemoryProvider": ".modules.memory",
     "FactMemoryProvider": ".modules.memory",
+    "VectorMemoryProvider": ".modules.vector_memory",
     "build_retry_config": ".modules.retry",
     "log_retry_attempt": ".modules.retry",
     "SecretEditor": ".modules.secret_editor",

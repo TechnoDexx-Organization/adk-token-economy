@@ -11,6 +11,7 @@ from ..modules.analyzer import EmotionAnalyzer
 from ..modules.canary import CanaryGuard
 from ..modules.cost import CostTracker
 from ..modules.memory import FactMemoryProvider, MemoryProvider
+from ..modules.prompt_guard import BLOCKED_PLACEHOLDER, PromptChunkGuard
 from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
@@ -46,6 +47,7 @@ class ADKAgentCallbacks:
         fact_memory_provider: FactMemoryProvider | None = None,
         canary_guard: CanaryGuard | None = None,
         cost_tracker: CostTracker | None = None,
+        prompt_guard: PromptChunkGuard | None = None,
     ):
         self.analyzer = analyzer
         self.sparsifier = sparsifier
@@ -61,6 +63,8 @@ class ADKAgentCallbacks:
         self.fact_memory_provider = fact_memory_provider
         # Канареечный токен: None => защита выключена (маркер в промпт не вставляется)
         self.canary_guard = canary_guard
+        # Семантическая защита от инъекций: None => выключена
+        self.prompt_guard = prompt_guard
         self.cost_tracker = cost_tracker or CostTracker()
         self.flag_key = "_processed"
         self.ledger_key = "_ledger_upto"
@@ -211,6 +215,18 @@ class ADKAgentCallbacks:
                 processed = cached
         return processed
 
+    def _apply_prompt_guard(self, contents: list[Content]) -> None:
+        """Заменяет текст пользовательских сообщений заглушкой при инъекции."""
+        if not self.prompt_guard:
+            return
+        for content in contents:
+            if content.role != "user" or not content.parts:
+                continue
+            text = "".join(part.text for part in content.parts if part.text)
+            if not text or not self.prompt_guard.check(text):
+                continue
+            content.parts = [Part(text=BLOCKED_PLACEHOLDER)]
+
     def _final_text(self, session_id: str, event) -> str:
         event_key = self._event_key(event)
         cache_key = self._cache_key(session_id, event_key)
@@ -308,6 +324,7 @@ class ADKAgentCallbacks:
         if not is_tool_step:
             self.memory_search_step.apply(session.id, new_contents)
             self.tone_hint_step.apply(new_contents, callback_context)
+            self._apply_prompt_guard(new_contents)
         window = self.window
         if window is not None:
             mode = window.describe()

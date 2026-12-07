@@ -18,6 +18,7 @@ logging.getLogger(__name__).addHandler(logging.NullHandler())
 _EXPORTS: dict[str, str] = {
     "EmotionAnalyzer": ".modules.analyzer",
     "CanaryGuard": ".modules.canary",
+    "PromptChunkGuard": ".modules.prompt_guard",
     "build_canary_marker": ".modules.canary",
     "build_canary_token": ".modules.canary",
     "FileTools": ".modules.file_tools",

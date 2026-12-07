@@ -14,6 +14,7 @@ from harness import (
     FileTools,
     HttpMemoryProvider,
     InfrastructureTools,
+    PromptChunkGuard,
     ShellCommandGuard,
     SlidingWindow,
     TextSparsifier,
@@ -163,6 +164,13 @@ if get_bool_env("ENABLE_SECRET_EDITOR", True):
 else:
     secret_editor = None
 
+if get_bool_env("ENABLE_PROMPT_GUARD", True):
+    prompt_guard = PromptChunkGuard()
+    prompt_guard.load_system_prompt(get_static_instruction(None))
+    print("🛡️ Локальная защита от prompt injection включена.")
+else:
+    prompt_guard = None
+
 callbacks = ADKAgentCallbacks(
     analyzer=analyzer,
     sparsifier=sparsifier,
@@ -174,6 +182,7 @@ callbacks = ADKAgentCallbacks(
     enable_hitl=get_bool_env("ENABLE_HITL", True),
     memory_provider=memory_provider,
     fact_memory_provider=fact_memory,
+    prompt_guard=prompt_guard,
 )
 
 

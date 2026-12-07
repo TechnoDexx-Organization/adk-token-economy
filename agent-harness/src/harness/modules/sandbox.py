@@ -46,20 +46,29 @@ class PodmanSandbox:
 
     @staticmethod
     def _read_limited(pipe, limit: int, sink: list):
-        """Читает из pipe порциями до limit байт, остаток игнорирует."""
+        """Читает из pipe до limit байт, остаток вычитывает в никуда.
+
+        Важно: после достижения лимита чтение НЕ прекращается — иначе podman
+        блокируется на записи в переполненную трубу, и контейнер висит до
+        таймаута. Поэтому остаток вычитываем, но не сохраняем.
+        """
         chunks = []
         total = 0
+        truncated = False
         try:
             while True:
                 chunk = pipe.read(65536)
                 if not chunk:
                     break
+                if truncated:
+                    continue  # вычитываем, но не сохраняем
                 if total + len(chunk) > limit:
                     chunks.append(chunk[: limit - total])
                     total = limit
-                    break
-                chunks.append(chunk)
-                total += len(chunk)
+                    truncated = True
+                else:
+                    chunks.append(chunk)
+                    total += len(chunk)
         finally:
             sink.append(b"".join(chunks))
 

@@ -4,7 +4,7 @@
 
 ## Проекты
 
-- **[my_test_agent](my_test_agent/README.md)** — ADK-агент по экономии токенов:
+- **[my_harness_test_agent](my_harness_test_agent/README.md)** — ADK-агент по экономии токенов:
   скользящее окно истории, сушка текста, эмоциональный анализ, ледник (cold
   storage), переключение провайдеров Yandex/Selectel.
 - **[mega](mega/)** — второй агент (в разработке).

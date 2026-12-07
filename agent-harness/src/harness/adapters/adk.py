@@ -65,7 +65,7 @@ class ADKAgentCallbacks:
         self.flag_key = "_processed"
         self.ledger_key = "_ledger_upto"
 
-        self.hitl_tools = {"run_shell_command", "write_file"}
+        self.hitl_tools = {"run_shell_command", "write_file", "manage_rag_stack"}
         self.tool_guard_step = ToolGuardStep(
             guards=self.guards, enable_hitl=self.enable_hitl, hitl_tools=self.hitl_tools
         )

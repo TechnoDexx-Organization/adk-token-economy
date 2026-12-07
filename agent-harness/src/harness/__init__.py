@@ -44,6 +44,7 @@ _EXPORTS: dict[str, str] = {
     "CostLimitExceeded": ".modules.cost",
     "PodmanSandbox": ".modules.sandbox",
     "make_sandbox_tool": ".modules.sandbox_tool",
+    "InfrastructureTools": ".modules.infrastructure",
 }
 
 __all__ = list(_EXPORTS)

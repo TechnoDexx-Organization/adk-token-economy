@@ -13,6 +13,7 @@ from harness import (
     FileMemoryProvider,
     FileTools,
     HttpMemoryProvider,
+    InfrastructureTools,
     ShellCommandGuard,
     SlidingWindow,
     TextSparsifier,
@@ -103,6 +104,7 @@ def get_static_instruction(context) -> str:
         "You can read files using `read_file`, write code to files using `write_file`, "
         "and execute them using `run_shell_command` (e.g., `python script.py`). "
         f"{hitl_instruction}"
+        "Если при работе с инструментами памяти или базами данных возникают ошибки подключения, вызови `list_podman_containers`, чтобы проверить статус. При необходимости перезапусти стек через `manage_rag_stack('restart')`. "
         "When given a task, write the code, run it to test it, and if there are errors, read the file, fix the errors, and try again. "
         "CRITICAL: NEVER write to system files, hidden config files, or outside the current project directory. "
         "CRITICAL: NEVER use 'find /' or search the whole filesystem. "
@@ -129,6 +131,22 @@ shell_guard = ShellCommandGuard() if get_bool_env("ENABLE_GUARD", True) else Non
 guards_list = [shell_guard] if shell_guard else []
 
 file_tools = FileTools(BASE_DIR)
+infra_tools = InfrastructureTools(BASE_DIR)
+
+
+def list_podman_containers() -> str:
+    """Возвращает список всех Podman-контейнеров (имя, статус, порты). Используйте, чтобы проверить, запущен ли RAG-стек (Qdrant, Embedding, Reranker)."""
+    return infra_tools.list_containers()
+
+
+def manage_rag_stack(action: str) -> str:
+    """Управляет RAG-стеком (Qdrant, BGE-M3, Reranker).
+    Args:
+        action: Одно из 'up' (запустить), 'down' (остановить), 'restart' (перезапустить).
+    """
+    return infra_tools.manage_compose(action)
+
+
 memory_provider = get_memory_provider()
 
 if get_bool_env("ENABLE_FACTS", True):
@@ -177,6 +195,8 @@ tools_list = [
     make_sandbox_tool(base_dir=BASE_DIR),
     file_tools.write_file,
     file_tools.read_file,
+    list_podman_containers,
+    manage_rag_stack,
 ]
 
 if get_bool_env("ENABLE_HITL", True):

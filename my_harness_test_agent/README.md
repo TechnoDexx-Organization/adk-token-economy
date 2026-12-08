@@ -144,6 +144,7 @@ source .venv/bin/activate
 # harness ставится в editable-режиме из соседней папки
 uv pip install -e ../agent-harness[adk]
 uv pip install tiktoken sentencepiece
+uv pip install -e ../packages/harness-qdrant-memory -e ../packages/harness-prompt-guard
 ```
 
 Первый запуск скачает модель эмоций (~25 МБ) из HuggingFace.

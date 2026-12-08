@@ -16,9 +16,8 @@ import logging
 import uuid
 
 import requests
+from harness.modules.memory import MemoryProvider
 from qdrant_client import QdrantClient, models
-
-from .memory import MemoryProvider
 
 logger = logging.getLogger(__name__)
 

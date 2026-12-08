@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harness-prompt-guard"
+version = "0.1.0"
+description = "Плагин защиты agent-harness: локальный PromptChunkGuard (regex + difflib)"
+requires-python = ">=3.11"
+dependencies = ["agent-harness"]
+
+[project.entry-points."harness.guards"]
+prompt_guard = "harness_prompt_guard.guard:PromptChunkGuard"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["src"]

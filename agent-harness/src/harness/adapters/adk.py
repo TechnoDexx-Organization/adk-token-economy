@@ -2,6 +2,7 @@ import difflib
 import hashlib
 import json
 import logging
+from typing import Any
 
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.models import LlmRequest, LlmResponse
@@ -11,7 +12,6 @@ from ..modules.analyzer import EmotionAnalyzer
 from ..modules.canary import CanaryGuard
 from ..modules.cost import CostTracker
 from ..modules.memory import FactMemoryProvider, MemoryProvider
-from ..modules.prompt_guard import BLOCKED_PLACEHOLDER, PromptChunkGuard
 from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
@@ -26,6 +26,10 @@ from .steps import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Заглушка, которая подставляется вместо заблокированного сообщения.
+# Живёт в ядре, потому что нужна адаптеру; сам guard — плагин.
+BLOCKED_PLACEHOLDER = "[BLOCKED: Prompt Injection Detected]"
 
 
 class ADKAgentCallbacks:
@@ -47,7 +51,7 @@ class ADKAgentCallbacks:
         fact_memory_provider: FactMemoryProvider | None = None,
         canary_guard: CanaryGuard | None = None,
         cost_tracker: CostTracker | None = None,
-        prompt_guard: PromptChunkGuard | None = None,
+        prompt_guard: Any | None = None,
     ):
         self.analyzer = analyzer
         self.sparsifier = sparsifier

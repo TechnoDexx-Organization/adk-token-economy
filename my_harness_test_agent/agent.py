@@ -14,17 +14,16 @@ from harness import (
     FileTools,
     HttpMemoryProvider,
     InfrastructureTools,
-    PromptChunkGuard,
     ShellCommandGuard,
     SlidingWindow,
     TextSparsifier,
-    VectorMemoryProvider,
     build_llm_model,
     make_sandbox_tool,
 )
 from harness.adapters.adk import ADKAgentCallbacks
 from harness.modules.secret_editor import SecretEditor
 from harness.modules.skills import build_safe_skill_toolset
+from harness.plugins import load_plugins
 
 load_dotenv()
 
@@ -56,13 +55,19 @@ def get_memory_provider():
         return HttpMemoryProvider(url, api_key=os.getenv("MEMORY_HTTP_API_KEY", ""))
 
     if provider_type == "vector":
+        plugins = load_plugins("harness.memory_providers")
+        if "qdrant" not in plugins:
+            raise ImportError(
+                "Установите пакет harness-qdrant-memory для работы с Qdrant"
+            )
+        QdrantProvider = plugins["qdrant"]
         qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
         embedding_url = os.getenv(
             "EMBEDDING_URL", "http://127.0.0.1:9932/v1/embeddings"
         )
         reranker_url = os.getenv("RERANKER_URL", "http://127.0.0.1:9933/v1/rerank")
         print(f"🧠 Используем гибридный RAG (Qdrant): {qdrant_url}")
-        return VectorMemoryProvider(
+        return QdrantProvider(
             qdrant_url=qdrant_url,
             embedding_url=embedding_url,
             reranker_url=reranker_url,
@@ -164,12 +169,15 @@ if get_bool_env("ENABLE_SECRET_EDITOR", True):
 else:
     secret_editor = None
 
+prompt_guard = None
 if get_bool_env("ENABLE_PROMPT_GUARD", True):
-    prompt_guard = PromptChunkGuard()
-    prompt_guard.load_system_prompt(get_static_instruction(None))
-    print("🛡️ Локальная защита от prompt injection включена.")
-else:
-    prompt_guard = None
+    guard_plugins = load_plugins("harness.guards")
+    if "prompt_guard" in guard_plugins:
+        prompt_guard = guard_plugins["prompt_guard"]()
+        prompt_guard.load_system_prompt(get_static_instruction(None))
+        print("🛡️ Локальная защита от prompt injection включена.")
+    else:
+        print("⚠️ Плагин harness-prompt-guard не установлен — защита отключена.")
 
 callbacks = ADKAgentCallbacks(
     analyzer=analyzer,

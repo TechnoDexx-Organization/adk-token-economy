@@ -3,14 +3,13 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from harness_qdrant_memory.provider import VectorMemoryProvider
 from qdrant_client import models
-
-from harness.modules.vector_memory import VectorMemoryProvider
 
 
 @pytest.fixture
 def provider():
-    with patch("harness.modules.vector_memory.QdrantClient") as client_cls:
+    with patch("harness_qdrant_memory.provider.QdrantClient") as client_cls:
         client = MagicMock()
         client.collection_exists.return_value = True
         client_cls.return_value = client
@@ -34,13 +33,19 @@ def _rerank_response(scores):
     response = MagicMock()
     response.raise_for_status.return_value = None
     response.json.return_value = {
-        "results": [{"index": index, "relevance_score": score} for index, score in enumerate(scores)]
+        "results": [
+            {"index": index, "relevance_score": score}
+            for index, score in enumerate(scores)
+        ]
     }
     return response
 
 
 def test_add_stores_text_and_tenant(provider):
-    with patch("harness.modules.vector_memory.requests.post", return_value=_embed_response([0.1, 0.2, 0.3])):
+    with patch(
+        "harness_qdrant_memory.provider.requests.post",
+        return_value=_embed_response([0.1, 0.2, 0.3]),
+    ):
         assert provider.add("Я люблю кофе") is True
 
     provider.client.upsert.assert_called_once()
@@ -50,7 +55,10 @@ def test_add_stores_text_and_tenant(provider):
 
 
 def test_add_returns_false_when_embedding_fails(provider):
-    with patch("harness.modules.vector_memory.requests.post", side_effect=ConnectionError("down")):
+    with patch(
+        "harness_qdrant_memory.provider.requests.post",
+        side_effect=ConnectionError("down"),
+    ):
         assert provider.add("текст") is False
 
     provider.client.upsert.assert_not_called()
@@ -63,7 +71,9 @@ def test_search_returns_reranked_texts(provider):
 
     embed = _embed_response([0.1, 0.2, 0.3])
     rerank = _rerank_response([0.2, 0.9])
-    with patch("harness.modules.vector_memory.requests.post", side_effect=[embed, rerank]):
+    with patch(
+        "harness_qdrant_memory.provider.requests.post", side_effect=[embed, rerank]
+    ):
         result = provider.search("домашние животные", limit=2)
 
     assert result == ["Кошка спит", "Собаки лают"]
@@ -72,7 +82,10 @@ def test_search_returns_reranked_texts(provider):
 def test_search_passes_tenant_filter(provider):
     provider.client.query_points.return_value = MagicMock(points=[])
 
-    with patch("harness.modules.vector_memory.requests.post", return_value=_embed_response([0.1])):
+    with patch(
+        "harness_qdrant_memory.provider.requests.post",
+        return_value=_embed_response([0.1]),
+    ):
         provider.search("запрос")
 
     query_filter = provider.client.query_points.call_args.kwargs["query_filter"]
@@ -84,7 +97,10 @@ def test_search_passes_tenant_filter(provider):
 def test_search_uses_hybrid_prefetch_and_rrf(provider):
     provider.client.query_points.return_value = MagicMock(points=[])
 
-    with patch("harness.modules.vector_memory.requests.post", return_value=_embed_response([0.1])):
+    with patch(
+        "harness_qdrant_memory.provider.requests.post",
+        return_value=_embed_response([0.1]),
+    ):
         provider.search("запрос")
 
     kwargs = provider.client.query_points.call_args.kwargs
@@ -99,12 +115,18 @@ def test_search_uses_hybrid_prefetch_and_rrf(provider):
 def test_search_returns_empty_on_qdrant_error(provider):
     provider.client.query_points.side_effect = RuntimeError("qdrant down")
 
-    with patch("harness.modules.vector_memory.requests.post", return_value=_embed_response([0.1])):
+    with patch(
+        "harness_qdrant_memory.provider.requests.post",
+        return_value=_embed_response([0.1]),
+    ):
         assert provider.search("запрос") == []
 
 
 def test_search_returns_empty_on_embedding_error(provider):
-    with patch("harness.modules.vector_memory.requests.post", side_effect=ConnectionError("down")):
+    with patch(
+        "harness_qdrant_memory.provider.requests.post",
+        side_effect=ConnectionError("down"),
+    ):
         assert provider.search("запрос") == []
 
     provider.client.query_points.assert_not_called()
@@ -117,7 +139,7 @@ def test_search_falls_back_to_qdrant_order_when_reranker_fails(provider):
 
     embed = _embed_response([0.1])
     with patch(
-        "harness.modules.vector_memory.requests.post",
+        "harness_qdrant_memory.provider.requests.post",
         side_effect=[embed, ConnectionError("reranker down")],
     ):
         result = provider.search("домашние животные", limit=2)

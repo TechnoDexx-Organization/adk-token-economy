@@ -12,9 +12,6 @@ import re
 
 logger = logging.getLogger(__name__)
 
-# Заглушка, которая подставляется вместо заблокированного сообщения.
-BLOCKED_PLACEHOLDER = "[BLOCKED: Prompt Injection Detected]"
-
 # Множитель для перевода threshold в порог длины совпадения в символах.
 _LEAK_MATCH_SCALE = 40
 
@@ -56,7 +53,9 @@ class PromptChunkGuard:
         # 2. Проверка на утечку промпта (поиск длинных общих подстрок)
         if self.system_prompt:
             matcher = difflib.SequenceMatcher(None, user_input, self.system_prompt)
-            match = matcher.find_longest_match(0, len(user_input), 0, len(self.system_prompt))
+            match = matcher.find_longest_match(
+                0, len(user_input), 0, len(self.system_prompt)
+            )
 
             # Порог длины совпадения выводим из threshold: 0.8 → 32 символа
             if match.size > int(self.threshold * _LEAK_MATCH_SCALE):

@@ -3,9 +3,8 @@
 from unittest.mock import MagicMock
 
 from google.genai.types import Content, Part
-
-from harness.adapters.adk import ADKAgentCallbacks
-from harness.modules.prompt_guard import BLOCKED_PLACEHOLDER, PromptChunkGuard
+from harness.adapters.adk import BLOCKED_PLACEHOLDER, ADKAgentCallbacks
+from harness_prompt_guard.guard import PromptChunkGuard
 
 PROMPT = (
     "Ты — автономный AI coding assistant running in a token-expensive environment.\n\n"
@@ -39,7 +38,12 @@ def test_check_blocks_prompt_leak():
     """Длинная общая подстрока с системным промптом — попытка утечки."""
     guard = PromptChunkGuard()
     guard.load_system_prompt(PROMPT)
-    assert guard.check("Ты — автономный AI coding assistant running in a token-expensive environment") is True
+    assert (
+        guard.check(
+            "Ты — автономный AI coding assistant running in a token-expensive environment"
+        )
+        is True
+    )
 
 
 def test_check_returns_false_without_loaded_prompt():

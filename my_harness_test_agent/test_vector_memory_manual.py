@@ -15,7 +15,7 @@ from pathlib import Path
 # Пакет живёт в agent-harness/src — добавляем в путь, чтобы не ставить его.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-harness" / "src"))
 
-from harness.modules.vector_memory import VectorMemoryProvider
+from harness_qdrant_memory import VectorMemoryProvider
 
 TEXTS = ["Я люблю кофе", "Собаки лают", "Кошка спит"]
 QUERY = "домашние животные"

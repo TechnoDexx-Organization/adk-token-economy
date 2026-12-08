@@ -1,6 +1,7 @@
 import logging
 import os
 
+import requests
 from google.adk.models.lite_llm import LiteLlm
 
 from .retry import build_retry_config
@@ -13,6 +14,21 @@ def _get_bool_env(key: str, default: bool = True) -> bool:
     return val in ("true", "1", "yes", "on")
 
 
+def fetch_available_models(base_url: str, api_key: str) -> list[str]:
+    """Запрашивает список моделей у OpenAI-совместимого API."""
+    try:
+        # Убираем лишние слэши в конце
+        url = base_url.rstrip("/") + "/models"
+        headers = {"Authorization": f"Bearer {api_key}"}
+        response = requests.get(url, headers=headers, timeout=10)
+        response.raise_for_status()
+        data = response.json()
+        return [m["id"] for m in data.get("data", [])]
+    except Exception as e:  # noqa: BLE001
+        logger.error("Ошибка получения списка моделей: %s", e)
+        return []
+
+
 def build_llm_model(provider: str | None = None) -> LiteLlm:
     """
     Собирает и возвращает настроенный LiteLlm на основе переменных окружения.
@@ -22,6 +38,11 @@ def build_llm_model(provider: str | None = None) -> LiteLlm:
                   Если не указан, берется из AI_PROVIDER (по умолчанию yandex).
     """
     provider = (provider or os.getenv("AI_PROVIDER", "yandex")).lower()
+
+    # Явно заданный OpenAI-совместимый endpoint имеет приоритет над AI_PROVIDER:
+    # его пишет setup_model.py, и пользователь ждёт, что заработает именно он.
+    if os.getenv("OPENAI_COMPATIBLE_BASE_URL"):
+        provider = "openai_compatible"
 
     # Подготавливаем конфигурацию retry (если включена)
     retry_kwargs: dict = {}
@@ -80,6 +101,27 @@ def build_llm_model(provider: str | None = None) -> LiteLlm:
             api_key=api_key,
             extra_headers={"OpenAI-Project": folder_id},
             reasoning_effort="none",
+            **retry_kwargs,
+        )
+
+    if provider == "openai_compatible":
+        base_url = os.getenv("OPENAI_COMPATIBLE_BASE_URL")
+        api_key = os.getenv("OPENAI_COMPATIBLE_API_KEY")
+        model_name = os.getenv("OPENAI_COMPATIBLE_MODEL")
+        if not base_url:
+            raise ValueError("❌ OPENAI_COMPATIBLE_BASE_URL не задан в окружении")
+        if not api_key:
+            raise ValueError("❌ OPENAI_COMPATIBLE_API_KEY не задан в окружении")
+        if not model_name:
+            raise ValueError(
+                "❌ OPENAI_COMPATIBLE_MODEL не задан в окружении. Запустите my_harness_test_agent/setup_model.py"
+            )
+        logger.info("🔌 Используем OpenAI-совместимый endpoint: %s", base_url)
+        logger.info("🤖 Используется модель: %s", model_name)
+        return LiteLlm(
+            model=f"openai/{model_name}",
+            api_base=base_url,
+            api_key=api_key,
             **retry_kwargs,
         )
 

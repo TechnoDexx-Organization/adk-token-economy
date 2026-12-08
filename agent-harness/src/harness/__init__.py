@@ -24,6 +24,7 @@ _EXPORTS: dict[str, str] = {
     "SafeToolGuard": ".modules.guard",
     "ShellCommandGuard": ".modules.guard",
     "build_llm_model": ".modules.llm_factory",
+    "fetch_available_models": ".modules.llm_factory",
     "MemoryProvider": ".modules.memory",
     "FileMemoryProvider": ".modules.memory",
     "HttpMemoryProvider": ".modules.memory",

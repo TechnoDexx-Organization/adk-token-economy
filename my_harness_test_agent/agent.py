@@ -1,3 +1,4 @@
+import logging
 import os
 import pathlib
 
@@ -26,6 +27,8 @@ from harness.modules.skills import build_safe_skill_toolset
 from harness.plugins import load_plugins
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 
 def get_bool_env(key: str, default: bool = True) -> bool:
@@ -231,8 +234,11 @@ if skills_dir.exists():
     except Exception as e:  # noqa: BLE001
         print(f"❌ Ошибка при загрузке навыков: {e}")
 
+llm_model = build_llm_model()
+logger.info("Используется модель: %s", getattr(llm_model, "model", llm_model))
+
 root_agent = Agent(
-    model=build_llm_model(),
+    model=llm_model,
     name="harness_test_agent",
     description="Autonomous AI coding agent with universal harness, skills, feature flags, RAG and facts memory.",
     instruction=get_static_instruction,

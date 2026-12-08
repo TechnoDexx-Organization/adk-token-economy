@@ -66,3 +66,4 @@ window_benchmark.py
 .coverage.*
 htmlcov/
 coverage.xml
+my_harness_test_agent/agent_passport.yaml

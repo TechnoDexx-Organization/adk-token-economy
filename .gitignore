@@ -39,6 +39,10 @@ cold_storage.jsonl
 *.tar.gz
 *.tmp
 
+# Артефакты паспортизации агента (генерируются create_passport.py)
+my_harness_test_agent/agent_passport.yaml
+my_harness_test_agent/agent_package.zip
+
 # Мусор ОС
 .DS_Store
 Thumbs.db

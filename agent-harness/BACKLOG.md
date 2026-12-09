@@ -62,11 +62,13 @@
   - [X] **`podman-compose.yml`** подготовлен для BGE-M3 + Qdrant.
   - [X] **`VectorMemoryProvider`** на базе BGE-M3 + Qdrant (гибридный поиск: Dense + BM25 + RRF + Reranker). **СДЕЛАНО (07.12):** реализован `vector_memory.py`, graceful degradation, мультитенантность (`tenant_id`). Живой прогон успешен, 8 тестов на моках. Агент интегрирован.
 - [X] **Плагинная система для `MemoryProvider` (Entry Points):** Возможность подключать новые БД (Qdrant, YDB, Postgres) как внешние Python-пакеты (плагины) без изменения кода ядра `agent-harness`. Регистрация через `pyproject.toml`. **СДЕЛАНО (08.12):** `VectorMemoryProvider` вынесен в пакет `packages/harness-qdrant-memory`. Ядро использует `load_plugins("harness.memory_providers")`.
-- [X] **Плагинная система для `Guard`/`PreProcessor`:** Вынести проверки безопасности (SSRF-фильтр, канареечные токены, деобфускатор) в отдельные пакеты-плагины, чтобы не раздувать ядро. **СДЕЛАНО (08.12):** `PromptChunkGuard` вынесен в пакет `packages/harness-prompt-guard`. Ядро использует `load_plugins("harness.guards")`.- [ ] **Qdrant Agent Skills:** Интеграция skill-слоя (`skills.qdrant.tech`) для принятия архитектурных решений по Qdrant.
+- [X] **Плагинная система для `Guard`/`PreProcessor`:** Вынести проверки безопасности (SSRF-фильтр, канареечные токены, деобфускатор) в отдельные пакеты-плагины, чтобы не раздувать ядро. **СДЕЛАНО (08.12):** `PromptChunkGuard` вынесен в пакет `packages/harness-prompt-guard`. Ядро использует `load_plugins("harness.guards")`.
+- [X] **Qdrant Agent Skills:** Интеграция skill-слоя (`skills.qdrant.tech`) для принятия архитектурных решений по Qdrant.
 
 ### 4. Продукт и Дистрибуция (Выход в мир)
 
-- [Х] **Паспортизация агентов:** Упаковка агента в YAML-паспорт и ZIP-архив.
+- [ ] **Паспортизация агентов:** Упаковка агента в YAML-паспорт и ZIP-архив.
+
 - [ ] **Docker/Podman:** Контейнеризация проекта для On-Premise версии.
 - [ ] **Кастомный UI:** Интеграция готового интерфейса от «Незримого Собеседника».
 

@@ -18,6 +18,7 @@ from harness import (
     ShellCommandGuard,
     SlidingWindow,
     TextSparsifier,
+    WebTools,
     build_llm_model,
     make_sandbox_tool,
 )
@@ -141,6 +142,7 @@ guards_list = [shell_guard] if shell_guard else []
 
 file_tools = FileTools(BASE_DIR)
 infra_tools = InfrastructureTools(BASE_DIR)
+web_tools = WebTools()
 
 
 def list_podman_containers() -> str:
@@ -154,6 +156,15 @@ def manage_rag_stack(action: str) -> str:
         action: Одно из 'up' (запустить), 'down' (остановить), 'restart' (перезапустить).
     """
     return infra_tools.manage_compose(action)
+
+
+def fetch_url(url: str) -> str:
+    """Скачивает текст по указанному URL для чтения документации или скиллов.
+    Ограничен SSRF-защитой (не работает для localhost и приватных сетей).
+    Args:
+        url: Полный адрес страницы (например, https://skills.qdrant.tech/search?query=...).
+    """
+    return web_tools.fetch_url(url)
 
 
 memory_provider = get_memory_provider()
@@ -217,6 +228,7 @@ tools_list = [
     file_tools.read_file,
     list_podman_containers,
     manage_rag_stack,
+    fetch_url,
 ]
 
 if get_bool_env("ENABLE_HITL", True):

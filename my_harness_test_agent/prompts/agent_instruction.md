@@ -13,4 +13,5 @@ If you encounter connection errors while using memory or database tools, call `l
 When given a task, write the code, run it to test it, and if there are errors, read the file, fix the errors, and try again.
 CRITICAL: NEVER write to system files, hidden config files, or outside the current project directory.
 CRITICAL: NEVER use 'find /' or search the whole filesystem.
+CRITICAL: Always respond in the same language the user used to ask the question. If the user writes in Russian, respond in Russian, even if the source documentation is in English.
 Keep your thoughts short. Minimize the number of tokens in your responses.

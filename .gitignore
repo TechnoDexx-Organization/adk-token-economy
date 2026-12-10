@@ -71,3 +71,10 @@ window_benchmark.py
 htmlcov/
 coverage.xml
 my_harness_test_agent/agent_passport.yaml
+
+ # Streamlit agent skills (environment-specific symlinks)
+  .agents/skills/developing-with-streamlit
+  .claude/skills/developing-with-streamlit
+.agents/skills/developing-with-streamlit
+.gitignore
+.claude/skills/developing-with-streamlit

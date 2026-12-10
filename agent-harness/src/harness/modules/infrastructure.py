@@ -28,6 +28,17 @@ class InfrastructureTools:
         self.podman_socket = podman_socket
 
     def _find_compose_file(self) -> Path | None:
+        # Сначала смотрим в infrastructure/ — там лежит основной стек,
+        # и только потом обходим весь проект.
+        search_roots = [self.project_root / "infrastructure", self.project_root]
+        for root in search_roots:
+            if not root.is_dir():
+                continue
+            for name in COMPOSE_NAMES:
+                candidate = root / name
+                if candidate.is_file():
+                    return candidate
+
         for name in COMPOSE_NAMES:
             matches = list(self.project_root.rglob(name))
             if matches:
@@ -45,25 +56,21 @@ class InfrastructureTools:
 
                 lines = []
                 for c in containers:
-                    c.reload()
-                    attrs = c.attrs
-                    name = (attrs.get("Names") or ["unknown"])[0].lstrip("/")
-                    status = attrs.get("State", {}).get("Status", "unknown")
+                    # Свойство Container.status в SDK читает attrs["State"]["Status"],
+                    # а Podman отдаёт State строкой — поэтому берём attrs напрямую.
+                    attrs = c.attrs or {}
+                    name = c.name or "unknown"
+                    state = attrs.get("State") or "unknown"
+                    health = attrs.get("Status") or ""
+                    status = f"{state} ({health})" if health else state
 
-                    ports_raw = attrs.get("Ports", [])
-                    if isinstance(ports_raw, list) and len(ports_raw) > 0:
-                        ports = (
-                            ", ".join(
-                                [
-                                    f"{p.get('host_port')}->{p.get('container_port')}"
-                                    for p in ports_raw
-                                    if isinstance(p, dict)
-                                ]
-                            )
-                            or "—"
-                        )
-                    else:
-                        ports = "—"
+                    ports = "—"
+                    ports_raw = attrs.get("Ports") or []
+                    rendered = [
+                        f"{p.get('host_port')}->{p.get('container_port')}" for p in ports_raw if isinstance(p, dict)
+                    ]
+                    if rendered:
+                        ports = ", ".join(rendered)
 
                     lines.append(f"[{status}] {name} (Порты: {ports})")
                 return "\n".join(lines)

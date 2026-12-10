@@ -62,20 +62,15 @@ def test_manage_compose_without_podman_compose(tools, tmp_path):
     assert result == "Ошибка: podman-compose не установлен."
 
 
-def _fake_container(attrs):
+def _fake_container(name, state, ports, health=""):
     container = MagicMock()
-    container.attrs = attrs
+    container.name = name
+    container.attrs = {"State": state, "Status": health, "Ports": ports}
     return container
 
 
 def test_list_containers_parses_ports(tools):
-    container = _fake_container(
-        {
-            "Names": ["/test"],
-            "State": {"Status": "running"},
-            "Ports": [{"host_port": 8080, "container_port": 80}],
-        }
-    )
+    container = _fake_container("test", "running", [{"host_port": 8080, "container_port": 80}])
     client = MagicMock()
     client.containers.list.return_value = [container]
     client.__enter__.return_value = client
@@ -88,7 +83,7 @@ def test_list_containers_parses_ports(tools):
 
 
 def test_list_containers_without_ports(tools):
-    container = _fake_container({"Names": ["/qdrant"], "State": {"Status": "exited"}, "Ports": []})
+    container = _fake_container("qdrant", "exited", [])
     client = MagicMock()
     client.containers.list.return_value = [container]
     client.__enter__.return_value = client

@@ -225,10 +225,12 @@ class ADKAgentCallbacks:
 
         Возвращает True, если хотя бы одно сообщение было заблокировано.
 
-        Вызывать это нужно ДО `MemorySearchStep` и `ToneHintStep`: иначе заслон
-        проверяет текст вместе с тем, что харнесс подмешал сам, и безобидная
-        фраза «system prompt» из прошлой реплики блокирует весь запрос
-        (регрессия 14.12.2026, см. tests/test_guard_scope.py).
+        Вызывать это нужно ДО `MemorySearchStep` и `ToneHintStep`. Защита
+        работает в любом случае, но граница проверки важна: если вызвать позже,
+        заслон получает текст вместе с тем, что харнесс подмешал сам, и
+        безобидная фраза «system prompt» из прошлой реплики блокирует весь
+        запрос. Непредусмотренная ветка исполнения, исправлена 14.12.2026 —
+        см. tests/test_guard_scope.py.
         """
         if not self.prompt_guard:
             return False
@@ -349,8 +351,10 @@ class ADKAgentCallbacks:
         new_contents = self._build_contents(session.id, selected)
         self.tool_response_step.apply(session.id, new_contents)
         if not is_tool_step:
-            # Порядок важен (регрессия 14.12.2026): сначала проверяем чистый
-            # текст пользователя, и только потом подмешиваем память и tone hint.
+            # Порядок задаёт границу проверки (исправлено 14.12.2026): сперва
+            # проверяется авторский текст пользователя, и только потом в него
+            # подмешиваются память и tone hint. Защита при этом не отключается
+            # — она всегда на месте, вопрос лишь в том, что именно она видит.
             self._apply_prompt_guard(new_contents)
             self.memory_search_step.apply(session.id, new_contents)
             self.tone_hint_step.apply(new_contents, callback_context)

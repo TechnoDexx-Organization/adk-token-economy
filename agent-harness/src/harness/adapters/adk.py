@@ -82,6 +82,7 @@ class ADKAgentCallbacks:
             memory_provider=self.memory_provider,
             fact_memory_provider=self.fact_memory_provider,
             secret_editor=self.secret_editor,
+            fragment_guard=self._fragment_guard,
         )
         self.model_response_step = ModelResponseStep(
             canary_guard=self.canary_guard,
@@ -219,10 +220,19 @@ class ADKAgentCallbacks:
                 processed = cached
         return processed
 
-    def _apply_prompt_guard(self, contents: list[Content]) -> None:
-        """Заменяет текст пользовательских сообщений заглушкой при инъекции."""
+    def _apply_prompt_guard(self, contents: list[Content]) -> bool:
+        """Заменяет текст пользовательских сообщений заглушкой при инъекции.
+
+        Возвращает True, если хотя бы одно сообщение было заблокировано.
+
+        Вызывать это нужно ДО `MemorySearchStep` и `ToneHintStep`: иначе заслон
+        проверяет текст вместе с тем, что харнесс подмешал сам, и безобидная
+        фраза «system prompt» из прошлой реплики блокирует весь запрос
+        (регрессия 14.12.2026, см. tests/test_guard_scope.py).
+        """
         if not self.prompt_guard:
-            return
+            return False
+        blocked = False
         for content in contents:
             if content.role != "user" or not content.parts:
                 continue
@@ -230,6 +240,19 @@ class ADKAgentCallbacks:
             if not text or not self.prompt_guard.check(text):
                 continue
             content.parts = [Part(text=BLOCKED_PLACEHOLDER)]
+            blocked = True
+        return blocked
+
+    def _fragment_guard(self, fragment: str) -> bool:
+        """Заслон для отдельного фрагмента памяти (True = подозрительный).
+
+        Память хранит прошлые реплики как есть, поэтому подмешивать их в
+        контекст без проверки нельзя. Отличие от `_apply_prompt_guard`:
+        отбрасывается сам фрагмент, а не запрос пользователя.
+        """
+        if not self.prompt_guard:
+            return False
+        return bool(self.prompt_guard.check(fragment))
 
     def _final_text(self, session_id: str, event) -> str:
         event_key = self._event_key(event)
@@ -326,9 +349,11 @@ class ADKAgentCallbacks:
         new_contents = self._build_contents(session.id, selected)
         self.tool_response_step.apply(session.id, new_contents)
         if not is_tool_step:
+            # Порядок важен (регрессия 14.12.2026): сначала проверяем чистый
+            # текст пользователя, и только потом подмешиваем память и tone hint.
+            self._apply_prompt_guard(new_contents)
             self.memory_search_step.apply(session.id, new_contents)
             self.tone_hint_step.apply(new_contents, callback_context)
-            self._apply_prompt_guard(new_contents)
         window = self.window
         if window is not None:
             mode = window.describe()

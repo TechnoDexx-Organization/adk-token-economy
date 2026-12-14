@@ -79,10 +79,55 @@ class ToolGuardStep:
 class MemorySearchStep:
     """Дополняет запрос пользователя найденными воспоминаниями и фактами."""
 
-    def __init__(self, memory_provider=None, fact_memory_provider=None, secret_editor=None):
+    def __init__(
+        self,
+        memory_provider=None,
+        fact_memory_provider=None,
+        secret_editor=None,
+        fragment_guard=None,
+    ):
         self.memory_provider = memory_provider
         self.fact_memory_provider = fact_memory_provider
         self.secret_editor = secret_editor
+        # Необязательный заслон на подмешиваемые фрагменты. Нужен потому, что
+        # память хранит прошлые реплики как есть: там может оказаться и
+        # безобидное упоминание системного промпта, и настоящая инъекция,
+        # осевшая в истории. Отбрасываем фрагмент, а не весь запрос.
+        self.fragment_guard = fragment_guard
+
+    def _keep(self, fragment: str, kind: str) -> bool:
+        """Пропускает фрагмент, если заслон не задан или не сработал."""
+        if self.fragment_guard is None:
+            return True
+        try:
+            suspicious = bool(self.fragment_guard(fragment))
+        except Exception as e:  # noqa: BLE001
+            # Ошибка заслона не должна ломать диалог, но и пропускать
+            # непроверенное в модель не стоит: теряем один фрагмент.
+            logger.warning("Заслон фрагментов (%s) дал сбой: %s", kind, e)
+            return False
+        if suspicious:
+            logger.warning(
+                "Фрагмент (%s) отброшен как подозрительный: %s",
+                kind,
+                fragment[:120],
+                extra={"kind": "memory_fragment_block", "source": kind},
+            )
+        return not suspicious
+
+    def _collect(self, provider, query, limit, label):
+        """Собирает прошедшие заслон фрагменты одного провайдера."""
+        if provider is None:
+            return []
+        try:
+            found = provider.search(query, limit=limit) or []
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Поиск в памяти (%s) не удался: %s", label, e)
+            return []
+        kept = [f for f in found if self._keep(f, label)]
+        if len(kept) != len(found):
+            logger.info("Память (%s): %d из %d фрагментов отброшено.", label, len(found) - len(kept), len(found))
+        return kept
 
     def apply(self, session_id: str, new_contents: list) -> None:
         if not new_contents:
@@ -91,16 +136,14 @@ class MemorySearchStep:
             part = new_contents[-1].parts[0]
             if query := (getattr(part, "text", "") or ""):
                 mem_text = ""
-                if self.memory_provider:
-                    if memories := self.memory_provider.search(query, limit=3):
-                        joined = "\n".join(f"- {m}" for m in memories)
-                        mem_text += f"\n\n[Relevant context from past conversations]:\n{joined}"
-                        logger.info("Найдено %d фрагментов в памяти.", len(memories))
-                if self.fact_memory_provider:
-                    if facts := self.fact_memory_provider.search(query, limit=5):
-                        joined_facts = "\n".join(f"- {f}" for f in facts)
-                        mem_text += f"\n\n[Known facts about user]:\n{joined_facts}"
-                        logger.info("Найдено %d фактов о пользователе.", len(facts))
+                if memories := self._collect(self.memory_provider, query, 3, "memory"):
+                    joined = "\n".join(f"- {m}" for m in memories)
+                    mem_text += f"\n\n[Relevant context from past conversations]:\n{joined}"
+                    logger.info("Найдено %d фрагментов в памяти.", len(memories))
+                if facts := self._collect(self.fact_memory_provider, query, 5, "facts"):
+                    joined_facts = "\n".join(f"- {f}" for f in facts)
+                    mem_text += f"\n\n[Known facts about user]:\n{joined_facts}"
+                    logger.info("Найдено %d фактов о пользователе.", len(facts))
                 if mem_text:
                     safe_mem_text = (
                         self.secret_editor.redact(

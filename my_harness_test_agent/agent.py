@@ -25,7 +25,7 @@ from harness import (
 from harness.adapters.adk import ADKAgentCallbacks
 from harness.modules.secret_editor import SecretEditor
 from harness.modules.skills import build_safe_skill_toolset
-from harness.plugins import load_plugins
+from harness.plugins import load_plugins_report
 
 load_dotenv()
 
@@ -59,10 +59,13 @@ def get_memory_provider():
         return HttpMemoryProvider(url, api_key=os.getenv("MEMORY_HTTP_API_KEY", ""))
 
     if provider_type == "vector":
-        plugins = load_plugins("harness.memory_providers")
+        plugins, plugin_errors = load_plugins_report("harness.memory_providers")
         if "qdrant" not in plugins:
+            reason = "; ".join(f"{k}: {v}" for k, v in plugin_errors.items()) or "плагин не найден"
             raise ImportError(
-                "Установите пакет harness-qdrant-memory для работы с Qdrant"
+                "Установите пакет harness-qdrant-memory для работы с Qdrant.\n"
+                f"Причина: {reason}\n"
+                "Починить: uv pip install -e packages/harness-qdrant-memory"
             )
         QdrantProvider = plugins["qdrant"]
         qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
@@ -185,13 +188,26 @@ else:
 
 prompt_guard = None
 if get_bool_env("ENABLE_PROMPT_GUARD", True):
-    guard_plugins = load_plugins("harness.guards")
+    guard_plugins, guard_errors = load_plugins_report("harness.guards")
     if "prompt_guard" in guard_plugins:
         prompt_guard = guard_plugins["prompt_guard"]()
         prompt_guard.load_system_prompt(get_static_instruction(None))
         print("🛡️ Локальная защита от prompt injection включена.")
     else:
-        print("⚠️ Плагин harness-prompt-guard не установлен — защита отключена.")
+        # Защита запрошена явно, но её нет. Молча продолжать нельзя: агент
+        # работал бы без защиты, а в логе была бы одна строчка.
+        # HARNESS_ALLOW_DEGRADED=true разрешает осознанно работать без неё.
+        reason = "; ".join(f"{k}: {v}" for k, v in guard_errors.items()) or "плагин не найден"
+        message = (
+            f"Плагин harness-prompt-guard не загрузился ({reason}).\n"
+            "Защита от prompt injection выключена.\n"
+            "Починить: uv pip install -e packages/harness-prompt-guard\n"
+            "Либо осознанно работать без неё: HARNESS_ALLOW_DEGRADED=true"
+        )
+        if get_bool_env("HARNESS_ALLOW_DEGRADED", False):
+            print(f"⚠️ {message}")
+        else:
+            raise RuntimeError(message)
 
 callbacks = ADKAgentCallbacks(
     analyzer=analyzer,

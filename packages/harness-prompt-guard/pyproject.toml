@@ -7,7 +7,11 @@ name = "harness-prompt-guard"
 version = "0.1.0"
 description = "Плагин защиты agent-harness: локальный PromptChunkGuard (regex + difflib)"
 requires-python = ">=3.11"
-dependencies = ["agent-harness"]
+# ВАЖНО: имя `agent-harness` на PyPI занято чужим пакетом (0.1.x, другой автор),
+# в котором нет модуля `harness`. Без нижней границы pip молча поставит его,
+# и плагин упадёт с ModuleNotFoundError. С границей установка либо найдёт наш
+# пакет, либо честно откажется с внятной ошибкой.
+dependencies = ["agent-harness>=0.2.0"]
 
 [project.entry-points."harness.guards"]
 prompt_guard = "harness_prompt_guard.guard:PromptChunkGuard"

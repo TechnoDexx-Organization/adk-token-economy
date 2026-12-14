@@ -7,7 +7,11 @@ name = "harness-qdrant-memory"
 version = "0.1.0"
 description = "Плагин памяти для agent-harness: гибридный RAG на Qdrant (dense + BM25 + RRF + reranker)"
 requires-python = ">=3.11"
-dependencies = ["agent-harness", "qdrant-client>=1.20.0", "requests"]
+# ВАЖНО: имя `agent-harness` на PyPI занято чужим пакетом (0.1.x, другой автор).
+# Без нижней границы pip поставит именно его, а `harness.modules.memory` там
+# нет — плагин упадёт с ModuleNotFoundError. См. комментарий в
+# packages/harness-prompt-guard/pyproject.toml.
+dependencies = ["agent-harness>=0.2.0", "qdrant-client>=1.20.0", "requests"]
 
 [project.entry-points."harness.memory_providers"]
 qdrant = "harness_qdrant_memory.provider:VectorMemoryProvider"

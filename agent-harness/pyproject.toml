@@ -54,6 +54,13 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# setuptools кладёт в пакет только `.py` — без этого Containerfile песочницы
+# оставался на диске разработчика и не попадал ни в wheel, ни в sdist.
+# Локально баг не виден: образ уже собран, и `_ensure_image()` выходит раньше
+# проверки файла. На чистой машине песочница падала с FileNotFoundError.
+[tool.setuptools.package-data]
+harness = ["modules/Containerfile"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

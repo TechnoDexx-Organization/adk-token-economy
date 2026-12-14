@@ -16,14 +16,29 @@ import logging
 import uuid
 
 import requests
-from harness.modules.memory import MemoryProvider
 from qdrant_client import QdrantClient, models
+
+from harness.modules.memory import MemoryProvider
 
 logger = logging.getLogger(__name__)
 
 # Имя dense-вектора в коллекции. Sparse-вектор называется "bm25".
 DENSE_VECTOR_NAME = "dense"
 SPARSE_VECTOR_NAME = "bm25"
+
+# Потолок длины текста ДЛЯ ЭМБЕДДЕРА.
+#
+# Эмбеддер и реранкер запускаются с `-b 8192 -ub 8192` (см.
+# infrastructure/podman-compose.yaml), что соответствует родному контексту
+# BGE-M3 — 8192 токена. До этой правки физический батч был 512, и сервисы
+# отвечали 500 на текст длиннее ~1200 символов:
+#   input (5336 tokens) is too large to process. increase the physical batch
+#   size (current batch size: 512)
+#
+# Поэтому обрезки больше нет: она маскировала проблему конфигурации и молча
+# теряла данные. Ограничение оставлено как страховка для чужого окружения,
+# где сервис может быть запущен с меньшим лимитом.
+MAX_EMBEDDING_CHARS = 32000
 
 
 class VectorMemoryProvider(MemoryProvider):
@@ -36,13 +51,18 @@ class VectorMemoryProvider(MemoryProvider):
         reranker_url: str,
         collection_name: str = "memory",
         tenant_id: str = "default",
-        timeout: float = 10.0,
+        timeout: float = 120.0,
     ):
         self.qdrant_url = qdrant_url
         self.embedding_url = embedding_url
         self.reranker_url = reranker_url
         self.collection_name = collection_name
         self.tenant_id = tenant_id
+        # Таймаут на HTTP-вызовы эмбеддера и реранкера. Замеры 14.12.2026
+        # (bge-m3, -ub 8192, CPU) показывают рост времени с длиной текста:
+        #   100 симв. -> 0.2 с, 1000 -> 1.1 с, 8000 -> 11.8 с, 16807 -> 41 с
+        # Дефолт был 10 с, из-за чего длинные записи отваливались по таймауту
+        # при переносе памяти. 120 с берём с запасом на CPU-пики.
         self.timeout = timeout
         self.client = QdrantClient(url=qdrant_url)
 
@@ -109,8 +129,19 @@ class VectorMemoryProvider(MemoryProvider):
     # --- публичный API -----------------------------------------------------
 
     def add(self, text: str, metadata: dict | None = None) -> bool:
-        """Добавляет текст в коллекцию. Возвращает True при успехе."""
-        vector = self._embed(text)
+        """Добавляет текст в коллекцию. Возвращает True при успехе.
+
+        Записываются ОБА вектора: dense считает внешний эмбеддер (по обрезанному
+        тексту — у него лимит контекста), sparse BM25 считает сам Qdrant по
+        полному тексту. Без sparse-вектора точка не попадает в BM25-ветку
+        гибридного поиска, то есть RRF сливает dense с пустотой.
+        """
+        text = (text or "").strip()
+        if not text:
+            return False
+
+        # В эмбеддер — обрезанный текст (у него лимит), в память — полный.
+        vector = self._embed(text[:MAX_EMBEDDING_CHARS])
         if vector is None:
             return False
         if not self._ensure_collection(len(vector)):
@@ -126,7 +157,10 @@ class VectorMemoryProvider(MemoryProvider):
                 points=[
                     models.PointStruct(
                         id=str(uuid.uuid4()),
-                        vector={DENSE_VECTOR_NAME: vector},
+                        vector={
+                            DENSE_VECTOR_NAME: vector,
+                            SPARSE_VECTOR_NAME: models.Document(text=text, model="qdrant/bm25"),
+                        },
                         payload=payload,
                     )
                 ],
@@ -143,6 +177,41 @@ class VectorMemoryProvider(MemoryProvider):
             if self.add(text):
                 added += 1
         return added
+
+    def all_texts(self, limit: int = 10000) -> list[str]:
+        """Все тексты коллекции (для переноса памяти и диагностики).
+
+        Читается пагинацией через `scroll`: у Qdrant есть потолок на размер
+        одной страницы, поэтому за один вызов вернулись бы не все записи.
+        Точки без поля `text` пропускаются.
+        """
+        if limit <= 0:
+            return []
+
+        texts: list[str] = []
+        offset = None
+        page = max(1, min(limit, 1000))
+        try:
+            while len(texts) < limit:
+                points, offset = self.client.scroll(
+                    collection_name=self.collection_name,
+                    limit=min(page, limit - len(texts)),
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=False,
+                    scroll_filter=self._tenant_filter(),
+                )
+                for point in points or []:
+                    payload = getattr(point, "payload", None) or {}
+                    text = payload.get("text")
+                    if text:
+                        texts.append(text)
+                if offset is None:
+                    break
+        except Exception as e:  # noqa: BLE001
+            logger.error("Ошибка чтения коллекции Qdrant: %s", e)
+            return texts
+        return texts
 
     def _rerank(self, query: str, documents: list[str], limit: int) -> list[str]:
         """Переранжирует документы внешним сервисом. При ошибке — исходный порядок."""

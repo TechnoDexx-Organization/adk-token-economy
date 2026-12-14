@@ -3,3 +3,5 @@
 qdrant_storage/
 data/
 *.log
+# Снапшоты Qdrant — данные, не код
+qdrant_snapshots/

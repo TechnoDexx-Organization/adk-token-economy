@@ -23,6 +23,7 @@ from harness import (
     make_sandbox_tool,
 )
 from harness.adapters.adk import ADKAgentCallbacks
+from harness.modules.memory_sync import sync_memory
 from harness.modules.secret_editor import SecretEditor
 from harness.modules.skills import build_safe_skill_toolset
 from harness.plugins import load_plugins_report
@@ -47,6 +48,36 @@ TONE_HINTS = {
 }
 
 
+def build_vector_provider(required: bool = False):
+    """Создаёт Qdrant-провайдер. None, если плагина нет и он не обязателен.
+
+    Вынесено отдельно, потому что векторный провайдер нужен в двух случаях:
+    когда он выбран основным (`required=True`) и когда с него надо забрать
+    память при переносе на `file` (тогда его отсутствие не критично).
+    """
+    plugins, plugin_errors = load_plugins_report("harness.memory_providers")
+    if "qdrant" not in plugins:
+        reason = "; ".join(f"{k}: {v}" for k, v in plugin_errors.items()) or "плагин не найден"
+        message = (
+            "Установите пакет harness-qdrant-memory для работы с Qdrant.\n"
+            f"Причина: {reason}\n"
+            "Починить: uv pip install -e packages/harness-qdrant-memory"
+        )
+        if required:
+            raise ImportError(message)
+        logger.warning("Векторный провайдер недоступен: %s", message)
+        return None
+
+    QdrantProvider = plugins["qdrant"]
+    return QdrantProvider(
+        qdrant_url=os.getenv("QDRANT_URL", "http://localhost:6333"),
+        embedding_url=os.getenv("EMBEDDING_URL", "http://127.0.0.1:9932/v1/embeddings"),
+        reranker_url=os.getenv("RERANKER_URL", "http://127.0.0.1:9933/v1/rerank"),
+        collection_name=os.getenv("QDRANT_COLLECTION", "memory"),
+        tenant_id=os.getenv("MEMORY_TENANT_ID", "default"),
+    )
+
+
 def get_memory_provider():
     if not get_bool_env("ENABLE_MEMORY", True):
         print("🚫 Память (RAG) отключена.")
@@ -59,31 +90,50 @@ def get_memory_provider():
         return HttpMemoryProvider(url, api_key=os.getenv("MEMORY_HTTP_API_KEY", ""))
 
     if provider_type == "vector":
-        plugins, plugin_errors = load_plugins_report("harness.memory_providers")
-        if "qdrant" not in plugins:
-            reason = "; ".join(f"{k}: {v}" for k, v in plugin_errors.items()) or "плагин не найден"
-            raise ImportError(
-                "Установите пакет harness-qdrant-memory для работы с Qdrant.\n"
-                f"Причина: {reason}\n"
-                "Починить: uv pip install -e packages/harness-qdrant-memory"
-            )
-        QdrantProvider = plugins["qdrant"]
         qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
-        embedding_url = os.getenv(
-            "EMBEDDING_URL", "http://127.0.0.1:9932/v1/embeddings"
-        )
-        reranker_url = os.getenv("RERANKER_URL", "http://127.0.0.1:9933/v1/rerank")
         print(f"🧠 Используем гибридный RAG (Qdrant): {qdrant_url}")
-        return QdrantProvider(
-            qdrant_url=qdrant_url,
-            embedding_url=embedding_url,
-            reranker_url=reranker_url,
-            collection_name=os.getenv("QDRANT_COLLECTION", "memory"),
-            tenant_id=os.getenv("MEMORY_TENANT_ID", "default"),
-        )
+        return build_vector_provider(required=True)
 
     print("🧠 Используем локальный файловый поиск (cold_storage.jsonl)")
     return FileMemoryProvider(os.path.join(BASE_DIR, "cold_storage.jsonl"))
+
+
+def sync_memory_on_provider_change(memory_provider):
+    """Переносит память, если MEMORY_PROVIDER_TYPE изменился с прошлого запуска.
+
+    Память лежит в двух разных местах: `cold_storage.jsonl` для `file` и
+    коллекция Qdrant для `vector`. Без переноса смена провайдера оставляет
+    агента с пустой памятью, и он об этом не сообщает.
+    """
+    if not get_bool_env("ENABLE_MEMORY", True):
+        return
+    if not get_bool_env("ENABLE_MEMORY_SYNC", True):
+        print("⏭️  Перенос памяти отключён (ENABLE_MEMORY_SYNC=false).")
+        return
+
+    provider_type = os.getenv("MEMORY_PROVIDER_TYPE", "file").lower()
+    jsonl_path = os.path.join(BASE_DIR, "cold_storage.jsonl")
+    state_path = os.path.join(BASE_DIR, ".memory_provider_state.json")
+
+    # Для переноса в ЛЮБУЮ сторону нужен доступ к Qdrant: на `vector` он пишет,
+    # на `file` — читает. Если плагина нет, перенос молча пропускаем.
+    vector_provider = memory_provider if provider_type == "vector" else None
+    if vector_provider is None:
+        vector_provider = build_vector_provider(required=False)
+
+    report = sync_memory(
+        provider_type=provider_type,
+        jsonl_path=jsonl_path,
+        vector_provider=vector_provider,
+        state_path=state_path,
+    )
+
+    if report.get("error"):
+        print(f"⚠️  Память не перенесена: {report['error']}")
+    elif report.get("direction"):
+        print(f"🔄 Память перенесена ({report['direction']}): {report['transferred']} записей.")
+    elif report.get("skipped") == "first_run":
+        print(f"📌 Провайдер памяти зафиксирован: {provider_type}.")
 
 
 def get_static_instruction(context) -> str:
@@ -171,6 +221,8 @@ def fetch_url(url: str) -> str:
 
 
 memory_provider = get_memory_provider()
+# Провайдер мог смениться с прошлого запуска — переносим память в его сторону.
+sync_memory_on_provider_change(memory_provider)
 
 if get_bool_env("ENABLE_FACTS", True):
     fact_memory = FactMemoryProvider(os.path.join(BASE_DIR, "facts.jsonl"))

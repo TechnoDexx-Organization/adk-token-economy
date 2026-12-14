@@ -7,8 +7,15 @@ services:
     - "127.0.0.1:9932:8080"
     volumes:
     - ${BGE_M3_MODEL_DIR}:/models:ro
+    # -b/--batch-size — логический размер батча (дефолт 2048),
+    # -ub/--ubatch-size — физический (дефолт 512). Именно физический давал
+    # ошибку «input (N tokens) is too large to process ... current batch
+    # size: 512» на текстах длиннее ~1200 символов. Родной контекст BGE-M3 —
+    # 8192 токена, поэтому поднимаем до него.
+    # Цена: покой ~283 МБ, пик на тексте 16807 символов ~437 МБ (замер 14.12).
     command: >
       -m /models/${BGE_M3_MODEL_FILE} --embeddings --host 0.0.0.0 --port 8080
+      -b 8192 -ub 8192
     restart: unless-stopped
     healthcheck:
       test: [ "CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1" ]
@@ -24,8 +31,13 @@ services:
     - "127.0.0.1:9933:8080"
     volumes:
     - ${BGE_RERANKER_MODEL_DIR}:/models:ro
+    # Тот же лимит, что у эмбеддера: на 4500 символах был
+    # «input (1305 tokens) is too large ... batch size: 512».
+    # Реранкер получает те же документы, что нашёл поиск, поэтому лимит нужен
+    # такой же — иначе длинные записи выпадают из переранжирования.
     command: >
       -m /models/${BGE_RERANKER_MODEL_FILE} --reranking --host 0.0.0.0 --port 8080
+      -b 8192 -ub 8192
     restart: unless-stopped
     healthcheck:
       test: [ "CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1" ]

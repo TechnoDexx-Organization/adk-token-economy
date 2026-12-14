@@ -56,3 +56,5 @@ save_summary.py
 .coverage.*
 htmlcov/
 coverage.xml
+# Состояние текущего провайдера памяти (машинно-специфичное)
+.memory_provider_state.json

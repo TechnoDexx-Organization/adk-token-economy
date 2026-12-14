@@ -163,11 +163,44 @@ class TestEnvironmentVariables:
             assert tracker.limit == 5.0
 
     def test_env_model_pricing(self):
+        """Прайс из HARNESS_MODEL_PRICING доходит до расчёта стоимости.
+
+        Проверяется результат (сколько насчитали), а не наличие ключа во
+        внутреннем словаре: иначе тест запретил бы переименовать `_pricing_map`
+        и мешал бы рефакторингу вместо того, чтобы его страховать.
+        """
         pricing_json = json.dumps({"custom-env-model": {"input": 1.5, "cached": 0.75, "output": 2.0}})
         with patch.dict("os.environ", {"HARNESS_MODEL_PRICING": pricing_json}):
             tracker = CostTracker()
-            # Проверим, что кастомная модель доступна через _pricing_map
-            assert "custom-env-model" in tracker._pricing_map
+            # prompt=1000, cached=0, total=2000 => output=1000
+            # (1000*1.5 + 0*0.75 + 1000*2.0) / 1M = 0.0035 ₽
+            tracker.track(
+                model_name="custom-env-model",
+                prompt_tokens=1000,
+                cached_tokens=0,
+                total_tokens=2000,
+            )
+            assert tracker.total_cost_rub == pytest.approx(0.0035, rel=1e-9)
+
+    def test_env_pricing_overrides_explicit_pricing(self):
+        """Прайс из env имеет приоритет над прайсом, переданным параметром.
+
+        Это заявленное поведение (см. комментарий в cost.py), но до сих пор
+        ничем не проверялось.
+        """
+        pricing_json = json.dumps({"shared-model": {"input": 1.0, "cached": 1.0, "output": 1.0}})
+        explicit = {"shared-model": {"input": 100.0, "cached": 100.0, "output": 100.0}}
+
+        with patch.dict("os.environ", {"HARNESS_MODEL_PRICING": pricing_json}):
+            tracker = CostTracker(pricing=explicit)
+            tracker.track(
+                model_name="shared-model",
+                prompt_tokens=1000,
+                cached_tokens=0,
+                total_tokens=1000,
+            )
+            # Победил env-прайс (1.0), а не параметр (100.0): 1000*1.0/1M = 0.001
+            assert tracker.total_cost_rub == pytest.approx(0.001, rel=1e-9)
 
     def test_env_cost_limit_not_set(self):
         """Если HARNESS_COST_LIMIT не установлен, limit=None."""

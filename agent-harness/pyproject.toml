@@ -100,3 +100,10 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
 ]
+
+
+[tool.uv]
+# Приватный реестр Yandex Cloud. Токен НЕ хранится здесь —
+# задаётся при публикации через env: UV_PUBLISH_TOKEN (см. publish.sh).
+publish-url = "https://registry.yandexcloud.net/pypi/cn1l2odvam1dmeu0e028/simple/"
+check-url = "https://registry.yandexcloud.net/pypi/cn1l2odvam1dmeu0e028/simple/agent-harness"

@@ -23,3 +23,10 @@ where = ["src"]
 testpaths = ["tests"]
 addopts = "-q"
 pythonpath = ["src"]
+
+
+[tool.uv]
+# Приватный реестр Yandex Cloud. Токен НЕ хранится здесь —
+# задаётся при публикации через env: UV_PUBLISH_TOKEN (см. publish.sh).
+publish-url = "https://registry.yandexcloud.net/pypi/cn1l2odvam1dmeu0e028/simple/"
+check-url = "https://registry.yandexcloud.net/pypi/cn1l2odvam1dmeu0e028/simple/harness-prompt-guard"

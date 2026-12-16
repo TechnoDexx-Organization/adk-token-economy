@@ -64,7 +64,11 @@ class VectorMemoryProvider(MemoryProvider):
         # Дефолт был 10 с, из-за чего длинные записи отваливались по таймауту
         # при переносе памяти. 120 с берём с запасом на CPU-пики.
         self.timeout = timeout
-        self.client = QdrantClient(url=qdrant_url)
+        # check_compatibility=False: клиент при недоступном сервере кидал
+        # UserWarning "Failed to obtain server version". Проверка совместимости
+        # версий косметическая, а warning появлялся при импорте агента каждый
+        # раз, когда RAG-стек был выключен.
+        self.client = QdrantClient(url=qdrant_url, check_compatibility=False)
 
     # --- служебное ---------------------------------------------------------
 

@@ -8,18 +8,22 @@ from google.adk.tools import ToolContext
 
 # Импортируем из нашей универсальной библиотеки agent-harness
 from harness import (
+    CircuitBreaker,
+    CircuitBreakerLlm,
     ColdStorage,
     EmotionAnalyzer,
     FactMemoryProvider,
     FileMemoryProvider,
     FileTools,
     HttpMemoryProvider,
+    IdempotencyRegistry,
     InfrastructureTools,
     ShellCommandGuard,
     SlidingWindow,
     TextSparsifier,
     WebTools,
     build_llm_model,
+    idempotent,
     make_sandbox_tool,
 )
 from harness.adapters.adk import ADKAgentCallbacks
@@ -208,6 +212,21 @@ def manage_rag_stack(action: str) -> str:
     Args:
         action: Одно из 'up' (запустить), 'down' (остановить), 'restart' (перезапустить).
     """
+    return _manage_rag_stack_impl(action)
+
+
+# Идемпотентность инструментов: повторный вызов с тем же действием
+# не выполняет управление стеком второй раз (например, повторный 'up').
+_rag_stack_registry = IdempotencyRegistry(
+    ttl_seconds=float(os.getenv("TOOL_IDEMPOTENCY_TTL_SECONDS", "300")),
+)
+
+
+@idempotent(
+    _rag_stack_registry,
+    key_fn=lambda action, **kw: f"manage_rag_stack:{action}",
+)
+def _manage_rag_stack_impl(action: str) -> str:
     return infra_tools.manage_compose(action)
 
 
@@ -316,6 +335,27 @@ if skills_dir.exists():
 
 llm_model = build_llm_model()
 logger.info("Используется модель: %s", getattr(llm_model, "model", llm_model))
+
+# Circuit breaker вокруг LLM: после N ошибок подряд не долбим провайдера,
+# а пробуем резервный (fallback). Ошибка провайдера не роняет агента.
+breaker = CircuitBreaker(
+    "llm",
+    failure_threshold=int(os.getenv("LLM_CIRCUIT_FAILURE_THRESHOLD", "3")),
+    cooldown_seconds=float(os.getenv("LLM_CIRCUIT_COOLDOWN_SECONDS", "60")),
+)
+
+_fallback_model = None
+if get_bool_env("ENABLE_LLM_FALLBACK", False):
+    try:
+        _fallback_model = build_llm_model(provider=os.getenv("LLM_FALLBACK_PROVIDER", "selectel_router"))
+        logger.info("🔁 Резервная модель: %s", getattr(_fallback_model, "model", _fallback_model))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Резервная модель недоступна (%s), fallback отключён", exc)
+
+if _fallback_model is not None:
+    llm_model = CircuitBreakerLlm(llm_model, breaker, fallback_model=_fallback_model)
+    logger.info("🛡️ Circuit breaker для LLM включён (порог=%d, cooldown=%ss)",
+                breaker.failure_threshold, breaker.cooldown_seconds)
 
 root_agent = Agent(
     model=llm_model,

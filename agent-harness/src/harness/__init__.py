@@ -46,6 +46,21 @@ _EXPORTS: dict[str, str] = {
     "make_sandbox_tool": ".modules.sandbox_tool",
     "InfrastructureTools": ".modules.infrastructure",
     "WebTools": ".modules.web_tools",
+    "request_id": ".modules.resilience",
+    "api_error_handler": ".modules.resilience",
+    "health_route": ".modules.resilience",
+    "health_details": ".modules.resilience",
+    "check_dependency": ".modules.resilience",
+    "CircuitBreaker": ".modules.resilience",
+    "CircuitOpenError": ".modules.resilience",
+    "CircuitBreakerLlm": ".modules.resilience",
+    "with_circuit_breaker": ".modules.resilience",
+    "RateLimiter": ".modules.resilience",
+    "RateLimitExceeded": ".modules.resilience",
+    "IdempotencyRegistry": ".modules.resilience",
+    "idempotent": ".modules.resilience",
+    "request_id_extra": ".modules.resilience",
+    "RequestContextMiddleware": ".modules.resilience",
 }
 
 __all__ = list(_EXPORTS)

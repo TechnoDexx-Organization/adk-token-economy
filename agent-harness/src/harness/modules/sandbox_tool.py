@@ -8,11 +8,25 @@
 - Возврат — словарь со status по конвенции ADK.
 """
 
+import os
+
 from .sandbox import PodmanSandbox
 
 MAX_OUTPUT_CHARS = 4000  # порог обрезки
 HEAD_CHARS = 3000  # сколько символов начала оставить
 TAIL_CHARS = 800  # сколько символов конца оставить
+
+
+def _should_warmup() -> bool:
+    """Прогрев образа при старте агента можно отключить.
+
+    В окружениях, где Podman недоступен или read-only (CI, контейнер,
+    песочница), `podman build` при импорте роняет агента ещё до диалога.
+    `HARNESS_SANDBOX_NO_WARMUP=1` пропускает прогрев — образ соберётся
+    лениво при первом вызове инструмента (и ошибка вернётся как `error`,
+    а не упадёт при импорте).
+    """
+    return os.getenv("HARNESS_SANDBOX_NO_WARMUP", "").lower() not in ("1", "true", "yes", "on")
 
 
 def _truncate(text: str) -> str:
@@ -38,7 +52,11 @@ def make_sandbox_tool(
     timeout: лимит одной команды в секундах.
     """
     sandbox = PodmanSandbox(base_dir)
-    sandbox.warmup()  # прогрев при старте агента: 3,5 с не попадут в диалог
+    if _should_warmup():
+        sandbox.warmup()  # прогрев при старте агента: 3,5 с не попадут в диалог
+    else:
+        # ленивая сборка при первом вызове; сбой вернётся как error, а не упадёт при импорте
+        sandbox.warmup = lambda: None
 
     mode = "чтение и запись" if write_access else "только чтение"
 

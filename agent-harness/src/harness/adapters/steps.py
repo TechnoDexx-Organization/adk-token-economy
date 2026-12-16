@@ -6,6 +6,7 @@ from google.genai.types import Content, Part
 
 from ..core.interfaces import GuardDecision
 from ..modules.cost import CostLimitExceeded
+from ..modules.resilience import request_id_extra
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ class MemorySearchStep:
                 "Фрагмент (%s) отброшен как подозрительный: %s",
                 kind,
                 fragment[:120],
-                extra={"kind": "memory_fragment_block", "source": kind},
+                extra={"kind": "memory_fragment_block", "source": kind, **request_id_extra()},
             )
         return not suspicious
 
@@ -122,7 +123,7 @@ class MemorySearchStep:
         try:
             found = provider.search(query, limit=limit) or []
         except Exception as e:  # noqa: BLE001
-            logger.warning("Поиск в памяти (%s) не удался: %s", label, e)
+            logger.warning("Поиск в памяти (%s) не удался: %s", label, e, extra={"kind": "memory_search_error", "source": label, **request_id_extra()})
             return []
         kept = [f for f in found if self._keep(f, label)]
         if len(kept) != len(found):
@@ -270,7 +271,7 @@ class ModelResponseStep:
                 "Метрики: prompt=%s, cached=%s",
                 prompt,
                 cached,
-                extra={"kind": "usage_metrics", "prompt_tokens": prompt, "cached_tokens": cached},
+                extra={"kind": "usage_metrics", "prompt_tokens": prompt, "cached_tokens": cached, **request_id_extra()},
             )
             try:
                 model_name = callback_context.state.get("model_name", "unknown")

@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
+
+# Импорт `api` тянет пакет `my_harness_test_agent` (через __init__.py -> agent),
+# а `agent` при старте прогревает песочницу (podman build). В окружениях, где
+# Podman недоступен/read-only, это роняет коллекцию тестов. Прогрев здесь не
+# нужен — отключаем до импортов.
+os.environ.setdefault("HARNESS_SANDBOX_NO_WARMUP", "1")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -138,3 +145,125 @@ def test_select_model_missing_field_returns_422(client):
     response = test_client.post("/select-model", json={})
 
     assert response.status_code == 422
+
+
+# --- /health ---------------------------------------------------------------
+
+
+def test_health_returns_200_and_base_shape(client):
+    test_client, _ = client
+    response = test_client.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["service"] == "harness-model-api"
+    assert body["version"] == "0.1.0"
+    assert "dependencies" in body
+
+
+def test_health_status_ok_when_all_checks_pass(client, monkeypatch):
+    test_client, _ = client
+    monkeypatch.setattr(api, "health_checks", [("memory", lambda: True), ("llm", lambda: True)])
+
+    response = test_client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+def test_health_status_degraded_when_any_check_fails(client, monkeypatch):
+    test_client, _ = client
+    monkeypatch.setattr(api, "health_checks", [("memory", lambda: False), ("llm", lambda: True)])
+
+    response = test_client.get("/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "degraded"
+    deps = {d["name"]: d for d in body["dependencies"]}
+    assert deps["memory"]["ok"] is False
+    assert deps["llm"]["ok"] is True
+
+
+def test_health_status_ok_when_checks_missing(client, monkeypatch):
+    """Если проверки не заданы — сервис жив (не degraded из-за конфигурации)."""
+    test_client, _ = client
+    monkeypatch.setattr(api, "health_checks", [])
+
+    response = test_client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+# --- Rate limiting ----------------------------------------------------------
+
+
+def test_rate_limit_allows_within_limit(client, monkeypatch):
+    test_client, _ = client
+    monkeypatch.setattr(api, "rate_limiter", api.RateLimiter(limit=2, window_seconds=60))
+
+    assert test_client.get("/models", params={"base_url": "x", "api_key": "y"}).status_code in (200, 400, 502)
+    assert test_client.get("/models", params={"base_url": "x", "api_key": "y"}).status_code in (200, 400, 502)
+
+
+def test_rate_limit_returns_429_when_exceeded(client, monkeypatch):
+    test_client, _ = client
+    monkeypatch.setattr(api, "rate_limiter", api.RateLimiter(limit=1, window_seconds=60))
+
+    test_client.get("/models", params={"base_url": "x", "api_key": "y"})
+    response = test_client.get("/models", params={"base_url": "x", "api_key": "y"})
+
+    assert response.status_code == 429
+    assert "Retry-After" in response.headers
+
+
+def test_rate_limit_skips_health(client, monkeypatch):
+    """/health не лимитируется (мониторинг должен всегда достучаться)."""
+    test_client, _ = client
+    monkeypatch.setattr(api, "rate_limiter", api.RateLimiter(limit=1, window_seconds=60))
+
+    test_client.get("/health")
+    response = test_client.get("/health")
+    assert response.status_code == 200
+
+
+def test_rate_limit_per_client_id(client, monkeypatch):
+    """Разные X-Request-ID — разные каюты (bulkhead)."""
+    test_client, _ = client
+    monkeypatch.setattr(api, "rate_limiter", api.RateLimiter(limit=1, window_seconds=60))
+
+    test_client.get("/models", params={"base_url": "x", "api_key": "y"}, headers={"X-Request-ID": "client-a"})
+    response_b = test_client.get("/models", params={"base_url": "x", "api_key": "y"}, headers={"X-Request-ID": "client-b"})
+    assert response_b.status_code != 429  # другой клиент не задет
+
+
+# --- Idempotency ------------------------------------------------------------
+
+
+def test_select_model_idempotent_with_same_key(client, monkeypatch):
+    """Повторный POST с тем же Idempotency-Key не пишет в .env дважды."""
+    test_client, env_path = client
+    monkeypatch.setattr(api, "idem_registry", api.IdempotencyRegistry())
+
+    headers = {"Idempotency-Key": "key-1"}
+    r1 = test_client.post("/select-model", json={"model": "m1"}, headers=headers)
+    r2 = test_client.post("/select-model", json={"model": "m1"}, headers=headers)
+
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    content = env_path.read_text(encoding="utf-8")
+    assert content.count("OPENAI_COMPATIBLE_MODEL") == 1  # записано один раз
+
+
+def test_select_model_different_keys_execute(client, monkeypatch):
+    """Разные ключи — разные операции (обе выполняются, модель меняется)."""
+    test_client, env_path = client
+    monkeypatch.setattr(api, "idem_registry", api.IdempotencyRegistry())
+
+    test_client.post("/select-model", json={"model": "m1"}, headers={"Idempotency-Key": "k1"})
+    test_client.post("/select-model", json={"model": "m2"}, headers={"Idempotency-Key": "k2"})
+
+    content = env_path.read_text(encoding="utf-8")
+    # set_key перезаписывает ключ: остаётся последнее значение
+    assert "OPENAI_COMPATIBLE_MODEL='m2'" in content
+    assert "m1" not in content

@@ -12,6 +12,7 @@ from ..modules.analyzer import EmotionAnalyzer
 from ..modules.canary import CanaryGuard
 from ..modules.cost import CostTracker
 from ..modules.memory import FactMemoryProvider, MemoryProvider
+from ..modules.resilience import request_id_extra
 from ..modules.secret_editor import SecretEditor
 from ..modules.sparsifier import TextSparsifier
 from ..modules.storage import ColdStorage
@@ -375,6 +376,7 @@ class ADKAgentCallbacks:
                 "mode": mode,
                 "messages": len(new_contents),
                 "approx_tokens": total_tokens,
+                **request_id_extra(),
             },
         )
         llm_request.contents = new_contents

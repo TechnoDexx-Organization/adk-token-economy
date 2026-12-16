@@ -10,3 +10,8 @@ import os
 # прогревает песочницу (podman build). В окружениях без Podman это роняет
 # коллекцию. Прогрев в тестах не нужен — образ соберётся лениво при вызове.
 os.environ.setdefault("HARNESS_SANDBOX_NO_WARMUP", "1")
+
+# AuthMiddleware в api.py читает API_AUTH_KEY при импорте модуля. Задаём
+# тестовый ключ глобально ДО импорта api, чтобы app построился с ним один раз,
+# а тесты ходили с этим же ключом (401-тесты передают неверный/пустой).
+os.environ.setdefault("API_AUTH_KEY", "test-secret")

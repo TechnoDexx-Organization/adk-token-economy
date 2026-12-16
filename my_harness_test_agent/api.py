@@ -24,6 +24,8 @@ if str(_HARNESS_SRC) not in sys.path:
     sys.path.insert(0, str(_HARNESS_SRC))
 
 from harness import (
+    API_KEY_HEADER,
+    AuthMiddleware,
     IdempotencyRegistry,
     RateLimitExceeded,
     RateLimiter,
@@ -39,6 +41,10 @@ load_dotenv(ENV_PATH)
 
 app = FastAPI(title="Harness Model API", version="0.1.0")
 app.add_middleware(RequestContextMiddleware)
+# AuthMiddleware добавляем ПОСЛЕДНИМ: в Starlette он становится самым внешним
+# и проверяет ключ раньше rate-limit (401 вместо 429 на незащищённый запрос).
+# Ключ берётся из .env; пустой — доступ без проверки (локальная разработка).
+app.add_middleware(AuthMiddleware, api_key=os.getenv("API_AUTH_KEY") or None)
 
 # --- Лимиты на клиента (429 + Retry-After) --------------------------------
 rate_limiter = RateLimiter(

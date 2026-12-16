@@ -61,6 +61,8 @@ _EXPORTS: dict[str, str] = {
     "idempotent": ".modules.resilience",
     "request_id_extra": ".modules.resilience",
     "RequestContextMiddleware": ".modules.resilience",
+    "AuthMiddleware": ".modules.resilience",
+    "API_KEY_HEADER": ".modules.resilience",
 }
 
 __all__ = list(_EXPORTS)

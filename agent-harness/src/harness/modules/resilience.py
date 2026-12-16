@@ -9,6 +9,7 @@
 - `api_error_handler()` — Starlette/FastAPI exception handler (500 fallback);
 - `health_route()` — эндпоинт `/health`, отдающий статус и версию;
 - `RequestContextMiddleware` — сквозной `X-Request-ID` + время обработки;
+- `AuthMiddleware` — проверка API-ключа (401 + безопасный JSON);
 - `RateLimiter` / `RateLimitExceeded` — лимиты на клиента (429 + Retry-After);
 - `IdempotencyRegistry` / `idempotent` — повтор запроса не выполняет
   действие дважды (идемпотентность).
@@ -20,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import threading
 import time
 import uuid
@@ -31,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 #: заголовок, через который клиент передаёт свой request_id
 HEADER_NAME = "X-Request-ID"
+#: заголовок, через который клиент передаёт API-ключ (auth)
+API_KEY_HEADER = "X-API-Key"
 #: контекстная переменная с request_id текущего запроса
 _REQUEST_ID: dict[str, str] = {}
 
@@ -133,6 +137,68 @@ class RequestContextMiddleware:
                 elapsed_ms,
             )
             _reset_request_id()
+
+
+class AuthMiddleware:
+    """ASGI-middleware: проверяет API-ключ на запросах (кроме исключений).
+
+    Защищает endpoint от доступа «снаружи»: без ключа — 401 + безопасный
+    JSON (как и остальной error boundary). Работает на голом ASGI, без
+    зависимости от FastAPI.
+
+    - `api_key` — ожидаемый ключ; None => проверка отключена (все пропущены);
+    - `exempt_paths` — пути, доступные без ключа (по умолчанию только /health:
+      мониторинг должен достучаться всегда);
+    - `header_name` — заголовок, в котором клиент передаёт ключ.
+
+    Проверка сравнением в постоянном времени (secrets.compare_digest),
+    чтобы не светить ключ через timing.
+    """
+
+    def __init__(
+        self,
+        app: Any,
+        api_key: str | None = None,
+        exempt_paths: set[str] | None = None,
+        header_name: str = API_KEY_HEADER,
+    ) -> None:
+        self.app = app
+        self.api_key = api_key
+        self.exempt_paths = exempt_paths if exempt_paths is not None else {"/health"}
+        self.header_name = header_name
+
+    async def __call__(
+        self,
+        scope: dict[str, Any],
+        receive: Callable[[], Awaitable[dict[str, Any]]],
+        send: Callable[[dict[str, Any]], Awaitable[None]],
+    ) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        if self.api_key is None or path in self.exempt_paths:
+            await self.app(scope, receive, send)
+            return
+
+        provided = ""
+        for name, value in scope.get("headers", []):
+            if name.lower() == self.header_name.lower().encode():
+                provided = value.decode()
+                break
+
+        if not provided or not secrets.compare_digest(provided, self.api_key):
+            rid = request_id()
+            response = JSONResponse(
+                status_code=401,
+                content={"error": "unauthorized", "request_id": rid},
+                headers={HEADER_NAME.lower(): rid},
+            )
+            await response(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
 
 
 def health_route(

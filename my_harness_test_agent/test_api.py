@@ -24,11 +24,45 @@ import api
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    """Клиент с подменённым путём к .env — настоящий файл не трогаем."""
+    """Клиент с подменённым путём к .env — настоящий файл не трогаем.
+
+    API_AUTH_KEY задаётся в корневом conftest.py (до импорта api), чтобы
+    app построился с ключом один раз; тесты ходят с этим ключом.
+    """
     env_path = tmp_path / ".env"
     env_path.write_text("", encoding="utf-8")
     monkeypatch.setattr(api, "ENV_PATH", env_path)
     return TestClient(api.app), env_path
+
+
+# --- Auth ----------------------------------------------------------------
+
+
+def _auth_headers(**extra) -> dict:
+    return {"X-API-Key": "test-secret", **extra}
+
+
+def test_unauthorized_without_key(client):
+    test_client, _ = client
+    response = test_client.get("/models")
+    assert response.status_code == 401
+    assert response.json()["error"] == "unauthorized"
+
+
+def test_unauthorized_wrong_key(client):
+    test_client, _ = client
+    response = test_client.get("/models", headers={"X-API-Key": "wrong"})
+    assert response.status_code == 401
+
+
+def test_health_is_exempt_from_auth(client):
+    """Мониторинг должен достучаться до /health всегда."""
+    test_client, _ = client
+    response = test_client.get("/health")
+    assert response.status_code == 200
+
+
+# --- /models ---------------------------------------------------------------
 
 
 def test_models_from_env(client, monkeypatch):
@@ -37,7 +71,7 @@ def test_models_from_env(client, monkeypatch):
     monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "key")
     monkeypatch.setattr(api, "fetch_available_models", lambda url, key: ["m1", "m2"])
 
-    response = test_client.get("/models")
+    response = test_client.get("/models", headers=_auth_headers())
 
     assert response.status_code == 200
     assert response.json() == {"models": ["m1", "m2"]}
@@ -57,7 +91,9 @@ def test_models_from_query_params(client, monkeypatch):
     monkeypatch.setattr(api, "fetch_available_models", fake_fetch)
 
     response = test_client.get(
-        "/models", params={"base_url": "https://q.example.com", "api_key": "qk"}
+        "/models",
+        params={"base_url": "https://q.example.com", "api_key": "qk"},
+        headers=_auth_headers(),
     )
 
     assert response.status_code == 200
@@ -77,7 +113,11 @@ def test_query_params_override_env(client, monkeypatch):
 
     monkeypatch.setattr(api, "fetch_available_models", fake_fetch)
 
-    test_client.get("/models", params={"base_url": "https://query.example.com"})
+    test_client.get(
+        "/models",
+        params={"base_url": "https://query.example.com"},
+        headers=_auth_headers(),
+    )
 
     assert seen["url"] == "https://query.example.com"
 
@@ -87,7 +127,7 @@ def test_models_without_config_returns_400(client, monkeypatch):
     monkeypatch.delenv("OPENAI_COMPATIBLE_BASE_URL", raising=False)
     monkeypatch.delenv("OPENAI_COMPATIBLE_API_KEY", raising=False)
 
-    response = test_client.get("/models")
+    response = test_client.get("/models", headers=_auth_headers())
 
     assert response.status_code == 400
 
@@ -102,7 +142,7 @@ def test_models_endpoint_failure_returns_502(client, monkeypatch):
 
     monkeypatch.setattr(api, "fetch_available_models", boom)
 
-    response = test_client.get("/models")
+    response = test_client.get("/models", headers=_auth_headers())
 
     assert response.status_code == 502
 
@@ -110,7 +150,9 @@ def test_models_endpoint_failure_returns_502(client, monkeypatch):
 def test_select_model_writes_env(client):
     test_client, env_path = client
 
-    response = test_client.post("/select-model", json={"model": "openai/gpt-4o"})
+    response = test_client.post(
+        "/select-model", json={"model": "openai/gpt-4o"}, headers=_auth_headers()
+    )
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "message": "Модель обновлена"}
@@ -124,7 +166,9 @@ def test_select_model_writes_env(client):
 def test_select_model_sets_provider(client):
     test_client, env_path = client
 
-    test_client.post("/select-model", json={"model": "some-model"})
+    test_client.post(
+        "/select-model", json={"model": "some-model"}, headers=_auth_headers()
+    )
 
     content = env_path.read_text(encoding="utf-8")
     assert "AI_PROVIDER" in content
@@ -134,7 +178,9 @@ def test_select_model_sets_provider(client):
 def test_select_model_empty_name_returns_422(client):
     test_client, _ = client
 
-    response = test_client.post("/select-model", json={"model": ""})
+    response = test_client.post(
+        "/select-model", json={"model": ""}, headers=_auth_headers()
+    )
 
     assert response.status_code == 422
 
@@ -142,7 +188,7 @@ def test_select_model_empty_name_returns_422(client):
 def test_select_model_missing_field_returns_422(client):
     test_client, _ = client
 
-    response = test_client.post("/select-model", json={})
+    response = test_client.post("/select-model", json={}, headers=_auth_headers())
 
     assert response.status_code == 422
 
@@ -202,16 +248,22 @@ def test_rate_limit_allows_within_limit(client, monkeypatch):
     test_client, _ = client
     monkeypatch.setattr(api, "rate_limiter", api.RateLimiter(limit=2, window_seconds=60))
 
-    assert test_client.get("/models", params={"base_url": "x", "api_key": "y"}).status_code in (200, 400, 502)
-    assert test_client.get("/models", params={"base_url": "x", "api_key": "y"}).status_code in (200, 400, 502)
+    assert test_client.get(
+        "/models", params={"base_url": "x", "api_key": "y"}, headers=_auth_headers()
+    ).status_code in (200, 400, 502)
+    assert test_client.get(
+        "/models", params={"base_url": "x", "api_key": "y"}, headers=_auth_headers()
+    ).status_code in (200, 400, 502)
 
 
 def test_rate_limit_returns_429_when_exceeded(client, monkeypatch):
     test_client, _ = client
     monkeypatch.setattr(api, "rate_limiter", api.RateLimiter(limit=1, window_seconds=60))
 
-    test_client.get("/models", params={"base_url": "x", "api_key": "y"})
-    response = test_client.get("/models", params={"base_url": "x", "api_key": "y"})
+    test_client.get("/models", params={"base_url": "x", "api_key": "y"}, headers=_auth_headers())
+    response = test_client.get(
+        "/models", params={"base_url": "x", "api_key": "y"}, headers=_auth_headers()
+    )
 
     assert response.status_code == 429
     assert "Retry-After" in response.headers
@@ -232,8 +284,16 @@ def test_rate_limit_per_client_id(client, monkeypatch):
     test_client, _ = client
     monkeypatch.setattr(api, "rate_limiter", api.RateLimiter(limit=1, window_seconds=60))
 
-    test_client.get("/models", params={"base_url": "x", "api_key": "y"}, headers={"X-Request-ID": "client-a"})
-    response_b = test_client.get("/models", params={"base_url": "x", "api_key": "y"}, headers={"X-Request-ID": "client-b"})
+    test_client.get(
+        "/models",
+        params={"base_url": "x", "api_key": "y"},
+        headers=_auth_headers(**{"X-Request-ID": "client-a"}),
+    )
+    response_b = test_client.get(
+        "/models",
+        params={"base_url": "x", "api_key": "y"},
+        headers=_auth_headers(**{"X-Request-ID": "client-b"}),
+    )
     assert response_b.status_code != 429  # другой клиент не задет
 
 
@@ -245,7 +305,7 @@ def test_select_model_idempotent_with_same_key(client, monkeypatch):
     test_client, env_path = client
     monkeypatch.setattr(api, "idem_registry", api.IdempotencyRegistry())
 
-    headers = {"Idempotency-Key": "key-1"}
+    headers = _auth_headers(**{"Idempotency-Key": "key-1"})
     r1 = test_client.post("/select-model", json={"model": "m1"}, headers=headers)
     r2 = test_client.post("/select-model", json={"model": "m1"}, headers=headers)
 
@@ -260,8 +320,12 @@ def test_select_model_different_keys_execute(client, monkeypatch):
     test_client, env_path = client
     monkeypatch.setattr(api, "idem_registry", api.IdempotencyRegistry())
 
-    test_client.post("/select-model", json={"model": "m1"}, headers={"Idempotency-Key": "k1"})
-    test_client.post("/select-model", json={"model": "m2"}, headers={"Idempotency-Key": "k2"})
+    test_client.post(
+        "/select-model", json={"model": "m1"}, headers=_auth_headers(**{"Idempotency-Key": "k1"})
+    )
+    test_client.post(
+        "/select-model", json={"model": "m2"}, headers=_auth_headers(**{"Idempotency-Key": "k2"})
+    )
 
     content = env_path.read_text(encoding="utf-8")
     # set_key перезаписывает ключ: остаётся последнее значение

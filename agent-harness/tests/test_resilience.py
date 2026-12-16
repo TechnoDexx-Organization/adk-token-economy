@@ -8,7 +8,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from harness.modules.resilience import (
+    API_KEY_HEADER,
     HEADER_NAME,
+    AuthMiddleware,
     CircuitBreaker,
     CircuitBreakerLlm,
     CircuitOpenError,
@@ -417,6 +419,88 @@ def test_request_id_is_visible_inside_handler():
     rid_in_handler = resp.json()["request_id"]
     rid_in_header = resp.headers[HEADER_NAME]
     assert rid_in_handler == rid_in_header
+
+
+# --- AuthMiddleware --------------------------------------------------------
+
+def _build_auth_app(
+    api_key: str | None = "secret-key", exempt_paths: set[str] | None = None
+) -> FastAPI:
+    app = FastAPI()
+    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(AuthMiddleware, api_key=api_key, exempt_paths=exempt_paths)
+    app.add_exception_handler(Exception, api_error_handler)
+
+    @app.get("/health")
+    def health():
+        return health_route(service_name="auth-test", version="0.1")
+
+    @app.get("/models")
+    def models():
+        return {"models": ["m1"]}
+
+    @app.get("/open")
+    def open_route():
+        return {"ok": True}
+
+    return app
+
+
+def _auth_client(api_key: str | None = "secret-key") -> TestClient:
+    return TestClient(_build_auth_app(api_key), raise_server_exceptions=False)
+
+
+def test_auth_blocks_without_key():
+    client = _auth_client()
+    resp = client.get("/models")
+    assert resp.status_code == 401
+    body = resp.json()
+    assert body["error"] == "unauthorized"
+    assert body["request_id"]
+
+
+def test_auth_blocks_wrong_key():
+    client = _auth_client()
+    resp = client.get("/models", headers={API_KEY_HEADER: "wrong"})
+    assert resp.status_code == 401
+
+
+def test_auth_allows_correct_key():
+    client = _auth_client()
+    resp = client.get("/models", headers={API_KEY_HEADER: "secret-key"})
+    assert resp.status_code == 200
+    assert resp.json() == {"models": ["m1"]}
+
+
+def test_auth_health_is_exempt_by_default():
+    """/health доступен без ключа — мониторинг должен достучаться всегда."""
+    client = _auth_client()
+    resp = client.get("/health")
+    assert resp.status_code == 200
+
+
+def test_auth_exempt_paths_custom():
+    client = TestClient(
+        _build_auth_app(api_key="k", exempt_paths={"/health", "/open"}),
+        raise_server_exceptions=False,
+    )
+    assert client.get("/open").status_code == 200
+    assert client.get("/models", headers={API_KEY_HEADER: "k"}).status_code == 200
+    assert client.get("/models").status_code == 401
+
+
+def test_auth_disabled_when_key_none():
+    client = _auth_client(api_key=None)
+    resp = client.get("/models")
+    assert resp.status_code == 200
+
+
+def test_auth_unauthorized_does_not_leak_request_body():
+    """401 приходит без исполнения хендлера (нет утечки через error handler)."""
+    client = _auth_client()
+    resp = client.get("/models", headers={API_KEY_HEADER: ""})
+    assert resp.status_code == 401
+    assert "models" not in resp.text
 
 
 # --- RateLimiter ------------------------------------------------------------

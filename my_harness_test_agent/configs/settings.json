@@ -1,0 +1,6 @@
+{
+    "provider": "yandex",
+    "model": "gpt://b1g0k4v2q5j6r8m9n0p1/deepseek-v4.1-flash/latest",
+    "project": "test_agent",
+    "temperature": 0.7
+}

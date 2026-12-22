@@ -1,0 +1,8 @@
+{
+    "name": "Selectel AI Gateway",
+    "base_url": "https://api.selectel.ru/aig/v1",
+    "api_key_secret": "provider.selectel.api_key",
+    "api_key_env": "SELECTEL_API_KEY",
+    "models_endpoint": "/models",
+    "default_model": "deepseek/deepseek-v4.1-flash"
+}

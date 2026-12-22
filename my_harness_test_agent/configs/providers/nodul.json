@@ -1,0 +1,8 @@
+{
+    "name": "Nodul Router",
+    "base_url": "https://router.nodul.ru/api/v1",
+    "api_key_secret": "provider.nodul.api_key",
+    "api_key_env": "NODUL_ROUTER_API_KEY",
+    "models_endpoint": "/models",
+    "default_model": "deepseek-v4.1-flash"
+}

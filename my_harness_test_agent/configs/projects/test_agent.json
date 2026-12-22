@@ -1,0 +1,5 @@
+{
+    "name": "test_agent",
+    "description": "Экспериментальный ADK-агент (Экономия токенов + Secure Skills)",
+    "agent_dir": "my_harness_test_agent"
+}

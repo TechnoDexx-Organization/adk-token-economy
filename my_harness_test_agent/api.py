@@ -24,17 +24,21 @@ if str(_HARNESS_SRC) not in sys.path:
     sys.path.insert(0, str(_HARNESS_SRC))
 
 from harness import (
-    API_KEY_HEADER,
     AuthMiddleware,
     IdempotencyRegistry,
-    RateLimitExceeded,
     RateLimiter,
+    RateLimitExceeded,
     RequestContextMiddleware,
+    SettingsError,
     api_error_handler,
     fetch_available_models,
     health_details,
     health_route,
     idempotent,
+    list_providers,
+    load_settings,
+    resolve_provider,
+    save_settings,
 )
 
 load_dotenv(ENV_PATH)
@@ -203,10 +207,151 @@ def select_model(request: Request, payload: SelectModelRequest) -> dict[str, str
         kw.get("idempotency_key") or f"select-model:{payload.model}"
     ),
 )
-def _select_model_impl(payload: SelectModelRequest, idempotency_key: str | None = None) -> dict[str, str]:
+def _select_model_impl(
+    payload: SelectModelRequest, idempotency_key: str | None = None
+) -> dict[str, str]:
     ENV_PATH.touch(exist_ok=True)
     set_key(str(ENV_PATH), "OPENAI_COMPATIBLE_MODEL", payload.model)
     # Без этого build_llm_model() уйдёт в ветку другого провайдера.
     set_key(str(ENV_PATH), "AI_PROVIDER", "openai_compatible")
 
     return {"status": "ok", "message": "Модель обновлена"}
+
+
+# --- Настройки и hot-apply --------------------------------------------------
+
+
+class SettingsApplyRequest(BaseModel):
+    """Partial-настройки: можно передать только изменившиеся поля."""
+
+    provider: str | None = None
+    model: str | None = None
+    project: str | None = None
+    temperature: float | None = None
+
+
+class _AppState:
+    """Состояние приложения: настройки, агент и раннер (пересоздаются на apply)."""
+
+    def __init__(self) -> None:
+        self.current_settings: dict | None = None
+        self.root_agent = None
+        self.runner = None
+        self.session_service = None
+        self.runner_cache: dict = {}
+
+    def ensure_initialized(self) -> None:
+        if self.current_settings is not None:
+            return
+        try:
+            self.current_settings = load_settings()
+        except Exception:  # noqa: BLE001 — нет configs/ или невалидный профиль
+            self.current_settings = {}
+        self._rebuild()
+
+    def _rebuild(self) -> None:
+        """Пересоздаёт root_agent и Runner, сохраняя session_service и сессии."""
+        from google.adk.runners import Runner
+
+        from my_harness_test_agent.agent import build_root_agent
+
+        self.root_agent = build_root_agent(self.current_settings or None)
+        if self.session_service is None:
+            from google.adk.sessions import InMemorySessionService
+
+            self.session_service = InMemorySessionService()
+        self.runner = Runner(
+            agent=self.root_agent,
+            app_name="harness_test_agent",
+            session_service=self.session_service,
+        )
+        self.runner_cache.clear()
+
+    def rebuild(self) -> None:
+        """Публичная точка пересборки (используется тестами и apply)."""
+        self._rebuild()
+
+    def apply(self, partial: dict) -> dict:
+        saved = save_settings(partial)
+        self.current_settings = saved
+        self._rebuild()
+        return saved
+
+
+app_state = _AppState()
+
+
+def _masked_settings(settings: dict) -> dict:
+    """Настройки для ответа: секретов в них нет, только имена."""
+    return {
+        "provider": settings.get("provider", ""),
+        "model": settings.get("model", ""),
+        "project": settings.get("project", ""),
+        "temperature": settings.get("temperature", 0.7),
+    }
+
+
+@app.get("/settings")
+def get_settings() -> dict:
+    """Текущие настройки (без секретов)."""
+    app_state.ensure_initialized()
+    return _masked_settings(app_state.current_settings or {})
+
+
+@app.post("/settings/apply")
+def apply_settings(request: Request, payload: SettingsApplyRequest) -> dict:
+    """Применяет partial-настройки и пересоздаёт агента/раннер без перезапуска."""
+    idem_key = request.headers.get("Idempotency-Key")
+    partial = payload.model_dump(exclude_none=True)
+    return _apply_settings_impl(partial, idempotency_key=idem_key)
+
+
+@idempotent(
+    idem_registry,
+    key_fn=lambda partial, **kw: (
+        kw.get("idempotency_key") or f"settings-apply:{sorted(partial.items())}"
+    ),
+)
+def _apply_settings_impl(partial: dict, idempotency_key: str | None = None) -> dict:
+    app_state.ensure_initialized()
+    try:
+        saved = app_state.apply(partial)
+    except SettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "ok", "settings": _masked_settings(saved)}
+
+
+@app.get("/providers")
+def get_providers() -> dict:
+    """Список провайдеров без секретов."""
+    return {"providers": list_providers()}
+
+
+@app.get("/providers/{name}/models")
+def get_provider_models(name: str) -> dict:
+    """Тянет список моделей у провайдера с resolved-ключом."""
+    try:
+        provider = resolve_provider(name)
+    except SettingsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    base_url = provider.get("base_url", "")
+    endpoint = provider.get("models_endpoint", "/models")
+    api_key = provider.get("api_key", "")
+    if not base_url or not api_key:
+        raise HTTPException(
+            status_code=400, detail=f"Провайдер '{name}' настроен неполно"
+        )
+
+    url = base_url.rstrip("/") + "/" + endpoint.lstrip("/")
+    try:
+        models = fetch_available_models(url, api_key)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Провайдер '{name}' недоступен"
+        ) from exc
+    if not models:
+        raise HTTPException(
+            status_code=502, detail=f"Провайдер '{name}' не вернул модели"
+        )
+    return {"provider": name, "models": models}

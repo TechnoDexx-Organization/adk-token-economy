@@ -151,19 +151,48 @@ uv pip install -e ../packages/harness-qdrant-memory -e ../packages/harness-promp
 
 ## Настройка окружения
 
-Создайте `.env` рядом с `agent.py`:
+Профили настроек лежат в `configs/`:
+
+```text
+configs/
+├── settings.json          # активный профиль (provider, model, project, temperature)
+├── providers/
+│   ├── yandex.json
+│   ├── selectel.json
+│   └── nodul.json
+└── projects/
+    └── test_agent.json
+```
+
+Секреты в JSON не хранятся — только имена. Ключ кладётся в keyring:
+
+```bash
+python -m keyring set agent-harness provider.yandex.api_key
+```
+
+Fallback: переменная окружения (`YANDEX_API_KEY`, `SELECTEL_API_KEY`,
+`NODUL_ROUTER_API_KEY`) или файл `~/.config/agent-harness/secrets.json`
+(права `600`). Путь к `configs/` переопределяется через `HARNESS_CONFIG_DIR`.
+
+`.env` остаётся для обратной совместимости (если `settings.json` недоступен):
 
 ```dotenv
 AI_PROVIDER=yandex
-
-# Yandex AI Studio
-YANDEX_API_KEY=...
 YANDEX_FOLDER_ID=...
 YANDEX_API_BASE=https://llm.api.cloud.yandex.net/v1
-
-# Selectel AI Gateway (если AI_PROVIDER=selectel)
-SELECTEL_API_KEY=...
 ```
+
+## Hot-apply настроек по API
+
+`api.py` умеет менять провайдера/модель без перезапуска сервера:
+
+- `GET /settings` — текущие настройки (секреты замаскированы);
+- `POST /settings/apply` — partial-настройки, пересоздаёт агента и `Runner`,
+  сохраняя сессии;
+- `GET /providers` — список провайдеров без секретов;
+- `GET /providers/{name}/models` — список моделей провайдера.
+
+Все эндпоинты, кроме `/health`, требуют `X-API-Key`.
 
 ## Запуск
 

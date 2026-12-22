@@ -58,3 +58,8 @@ htmlcov/
 coverage.xml
 # Состояние текущего провайдера памяти (машинно-специфичное)
 .memory_provider_state.json
+
+# Локальные секреты и временные файлы настроек
+secrets.json
+*.json.lock
+*.json.tmp

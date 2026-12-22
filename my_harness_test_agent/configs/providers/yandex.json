@@ -1,0 +1,8 @@
+{
+    "name": "Yandex AI Studio",
+    "base_url": "https://ai.api.cloud.yandex.net/v1",
+    "api_key_secret": "provider.yandex.api_key",
+    "api_key_env": "YANDEX_API_KEY",
+    "models_endpoint": "/models",
+    "default_model": "gpt://b1g0k4v2q5j6r8m9n0p1/deepseek-v4.1-flash/latest"
+}

@@ -21,7 +21,9 @@
 | `modules/telemetry.py` | `JsonFormatter` + `configure_logging()` — JSON-логи в stdout + OTLP в Monium при `OTEL_EXPORTER_OTLP_ENDPOINT`; endpoint, `service.name` и ресурсы — из env |
 | `modules/retry.py` | `build_retry_config` — ретраи обращений к LLM (litellm-совместимые kwargs) |
 | `modules/skills.py` | `build_safe_skill_toolset` — динамические навыки из папки |
-| `modules/llm_factory.py` | `build_llm_model` — фабрика LLM (Yandex, Selectel, Selectel Router) |
+| `modules/llm_factory.py` | `build_llm_model` — фабрика LLM (Yandex, Selectel, Selectel Router) + сборка из профиля настроек |
+| `modules/secrets.py` | `get_secret` — секреты из keyring → env → `~/.config/agent-harness/secrets.json` |
+| `modules/settings.py` | `load_settings` / `save_settings` / `list_providers` / `resolve_provider` — профили настроек |
 | `adapters/adk.py` | `ADKAgentCallbacks` — перевод модулей на колбэки Google ADK |
 
 Публичный API доступен прямо из пакета: `from harness import SlidingWindow`.
@@ -76,6 +78,22 @@
   утечка промпта (`state["canary_leak"]=True`); маркер или его sha256 во входящем
   тексте — провокация, сообщение заменяется заглушкой `[BLOCKED...]`. В ледник
   пишется только факт хита, утёкший текст — нет.
+
+## Секреты и профили настроек
+
+Секреты хранятся в `gnome-keyring` (через `keyring`), а не в `.env`:
+
+```bash
+python -m keyring set agent-harness provider.yandex.api_key
+```
+
+Порядок поиска `get_secret`: keyring → переменная окружения (`api_key_env`) →
+`~/.config/agent-harness/secrets.json` (права `600`). Если keyring недоступен,
+harness не падает: пишет предупреждение один раз и идёт по fallback.
+
+Профили настроек лежат в `my_harness_test_agent/configs/` (`settings.json`,
+`providers/*.json`, `projects/*.json`), путь переопределяется через
+`HARNESS_CONFIG_DIR`. В JSON-файлах только имена секретов, без значений.
 
 ## Тесты
 

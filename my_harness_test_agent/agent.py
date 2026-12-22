@@ -61,7 +61,10 @@ def build_vector_provider(required: bool = False):
     """
     plugins, plugin_errors = load_plugins_report("harness.memory_providers")
     if "qdrant" not in plugins:
-        reason = "; ".join(f"{k}: {v}" for k, v in plugin_errors.items()) or "плагин не найден"
+        reason = (
+            "; ".join(f"{k}: {v}" for k, v in plugin_errors.items())
+            or "плагин не найден"
+        )
         message = (
             "Установите пакет harness-qdrant-memory для работы с Qdrant.\n"
             f"Причина: {reason}\n"
@@ -135,7 +138,9 @@ def sync_memory_on_provider_change(memory_provider):
     if report.get("error"):
         print(f"⚠️  Память не перенесена: {report['error']}")
     elif report.get("direction"):
-        print(f"🔄 Память перенесена ({report['direction']}): {report['transferred']} записей.")
+        print(
+            f"🔄 Память перенесена ({report['direction']}): {report['transferred']} записей."
+        )
     elif report.get("skipped") == "first_run":
         print(f"📌 Провайдер памяти зафиксирован: {provider_type}.")
 
@@ -268,7 +273,10 @@ if get_bool_env("ENABLE_PROMPT_GUARD", True):
         # Защита запрошена явно, но её нет. Молча продолжать нельзя: агент
         # работал бы без защиты, а в логе была бы одна строчка.
         # HARNESS_ALLOW_DEGRADED=true разрешает осознанно работать без неё.
-        reason = "; ".join(f"{k}: {v}" for k, v in guard_errors.items()) or "плагин не найден"
+        reason = (
+            "; ".join(f"{k}: {v}" for k, v in guard_errors.items())
+            or "плагин не найден"
+        )
         message = (
             f"Плагин harness-prompt-guard не загрузился ({reason}).\n"
             "Защита от prompt injection выключена.\n"
@@ -333,37 +341,75 @@ if skills_dir.exists():
     except Exception as e:  # noqa: BLE001
         print(f"❌ Ошибка при загрузке навыков: {e}")
 
-llm_model = build_llm_model()
-logger.info("Используется модель: %s", getattr(llm_model, "model", llm_model))
 
-# Circuit breaker вокруг LLM: после N ошибок подряд не долбим провайдера,
-# а пробуем резервный (fallback). Ошибка провайдера не роняет агента.
-breaker = CircuitBreaker(
-    "llm",
-    failure_threshold=int(os.getenv("LLM_CIRCUIT_FAILURE_THRESHOLD", "3")),
-    cooldown_seconds=float(os.getenv("LLM_CIRCUIT_COOLDOWN_SECONDS", "60")),
-)
+def _build_llm_with_fallback(settings: dict | None = None):
+    """Собирает модель (из настроек или .env) и оборачивает в circuit breaker."""
+    llm_model = build_llm_model(settings=settings)
+    logger.info("Используется модель: %s", getattr(llm_model, "model", llm_model))
 
-_fallback_model = None
-if get_bool_env("ENABLE_LLM_FALLBACK", False):
+    # Circuit breaker вокруг LLM: после N ошибок подряд не долбим провайдера,
+    # а пробуем резервный (fallback). Ошибка провайдера не роняет агента.
+    breaker = CircuitBreaker(
+        "llm",
+        failure_threshold=int(os.getenv("LLM_CIRCUIT_FAILURE_THRESHOLD", "3")),
+        cooldown_seconds=float(os.getenv("LLM_CIRCUIT_COOLDOWN_SECONDS", "60")),
+    )
+
+    _fallback_model = None
+    if get_bool_env("ENABLE_LLM_FALLBACK", False):
+        try:
+            _fallback_model = build_llm_model(
+                provider=os.getenv("LLM_FALLBACK_PROVIDER", "selectel_router")
+            )
+            logger.info(
+                "🔁 Резервная модель: %s",
+                getattr(_fallback_model, "model", _fallback_model),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Резервная модель недоступна (%s), fallback отключён", exc)
+
+    if _fallback_model is not None:
+        llm_model = CircuitBreakerLlm(
+            llm_model, breaker, fallback_model=_fallback_model
+        )
+        logger.info(
+            "🛡️ Circuit breaker для LLM включён (порог=%d, cooldown=%ss)",
+            breaker.failure_threshold,
+            breaker.cooldown_seconds,
+        )
+    return llm_model
+
+
+def build_root_agent(settings: dict | None = None) -> Agent:
+    """Собирает корневого агента под профиль настроек.
+
+    `settings=None` — старое поведение из .env (для `adk web` и обратной
+    совместимости). С настройками модель и провайдер берутся из settings.json.
+    """
+    llm_model = _build_llm_with_fallback(settings)
+    return Agent(
+        model=llm_model,
+        name="harness_test_agent",
+        description="Autonomous AI coding agent with universal harness, skills, feature flags, RAG and facts memory.",
+        instruction=get_static_instruction,
+        tools=tools_list,
+        before_model_callback=callbacks.before_model,
+        after_model_callback=callbacks.after_model,
+        before_tool_callback=callbacks.before_tool,
+    )
+
+
+def _load_initial_settings() -> dict | None:
+    """Настройки из settings.json; при ошибке — None (откат на .env)."""
     try:
-        _fallback_model = build_llm_model(provider=os.getenv("LLM_FALLBACK_PROVIDER", "selectel_router"))
-        logger.info("🔁 Резервная модель: %s", getattr(_fallback_model, "model", _fallback_model))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Резервная модель недоступна (%s), fallback отключён", exc)
+        from harness import load_settings
 
-if _fallback_model is not None:
-    llm_model = CircuitBreakerLlm(llm_model, breaker, fallback_model=_fallback_model)
-    logger.info("🛡️ Circuit breaker для LLM включён (порог=%d, cooldown=%ss)",
-                breaker.failure_threshold, breaker.cooldown_seconds)
+        return load_settings()
+    except Exception as exc:  # noqa: BLE001 — нет configs/ или невалидный профиль
+        logger.warning(
+            "Настройки из settings.json не загружены (%s), используем .env", exc
+        )
+        return None
 
-root_agent = Agent(
-    model=llm_model,
-    name="harness_test_agent",
-    description="Autonomous AI coding agent with universal harness, skills, feature flags, RAG and facts memory.",
-    instruction=get_static_instruction,
-    tools=tools_list,
-    before_model_callback=callbacks.before_model,
-    after_model_callback=callbacks.after_model,
-    before_tool_callback=callbacks.before_tool,
-)
+
+root_agent = build_root_agent(_load_initial_settings())

@@ -29,14 +29,20 @@ def fetch_available_models(base_url: str, api_key: str) -> list[str]:
         return []
 
 
-def build_llm_model(provider: str | None = None) -> LiteLlm:
+def build_llm_model(provider: str | None = None, settings: dict | None = None) -> LiteLlm:
     """
-    Собирает и возвращает настроенный LiteLlm на основе переменных окружения.
+    Собирает и возвращает настроенный LiteLlm.
 
     Args:
         provider: Явное указание провайдера (yandex, selectel, selectel_router).
                   Если не указан, берется из AI_PROVIDER (по умолчанию yandex).
+        settings: Профиль настроек из settings.json. Если передан — base_url,
+                  model и ключ берутся из провайдера через resolve_provider.
+                  Если нет — старое поведение из .env.
     """
+    if settings is not None:
+        return _build_from_settings(settings)
+
     provider = (provider or os.getenv("AI_PROVIDER", "yandex")).lower()
 
     # Явно заданный OpenAI-совместимый endpoint имеет приоритет над AI_PROVIDER:
@@ -126,3 +132,40 @@ def build_llm_model(provider: str | None = None) -> LiteLlm:
         )
 
     raise ValueError(f"❌ Неизвестный AI_PROVIDER: {provider}")
+
+
+def _build_from_settings(settings: dict) -> LiteLlm:
+    """Собирает LiteLlm по профилю настроек (settings.json + провайдер)."""
+    from .settings import resolve_provider
+
+    provider_name = settings.get("provider")
+    model_name = settings.get("model")
+    if not provider_name:
+        raise ValueError("❌ В настройках не указан provider")
+    if not model_name:
+        raise ValueError("❌ В настройках не указана model")
+
+    provider = resolve_provider(provider_name)
+    base_url = provider.get("base_url")
+    api_key = provider.get("api_key")
+    if not base_url:
+        raise ValueError(f"❌ У провайдера '{provider_name}' не задан base_url")
+    if not api_key:
+        raise ValueError(f"❌ У провайдера '{provider_name}' не найден API-ключ")
+
+    retry_kwargs: dict = {}
+    if _get_bool_env("ENABLE_RETRY", True):
+        retry_kwargs = build_retry_config(
+            max_retries=int(os.getenv("RETRY_MAX_ATTEMPTS", "3")),
+            timeout_seconds=int(os.getenv("RETRY_TIMEOUT_SECONDS", "60")),
+            backoff_factor=float(os.getenv("RETRY_BACKOFF_FACTOR", "2.0")),
+        )
+
+    logger.info("🔌 Провайдер из настроек: %s (%s)", provider_name, base_url)
+    logger.info("🤖 Модель из настроек: %s", model_name)
+    return LiteLlm(
+        model=f"openai/{model_name}",
+        api_base=base_url,
+        api_key=api_key,
+        **retry_kwargs,
+    )
